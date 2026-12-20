@@ -849,8 +849,8 @@
 
 \ifdefstring{\ELEGANT@lang}{cn}{
   \ifdefstring{\ELEGANT@scheme}{chinese}{
-    \newcommand{\xchaptertitle}{第\zhnumber{\arabic{chapter}}章} }{
-    \newcommand{\xchaptertitle}{第 \thechapter{} 章}}
+    \newcommand{\xchaptertitle}{} }{
+    \newcommand{\xchaptertitle}{}}
 % Hyperref 2022/05/16's changelog.txt said
 % * nameref is loaded always and earlier (issue#235) 
     \AtBeginDocument{
@@ -865,20 +865,29 @@
       \fi
     }
   }
-  {\newcommand{\xchaptertitle}{\chaptername~\thechapter~}}
+  {\newcommand{\xchaptertitle}{}}
 
-\setcounter{secnumdepth}{5}
-\titleformat{\chapter}[\style]{\bfseries}{
-  \filcenter\LARGE\enspace\bfseries{\color{structurecolor} \IfAppendix{\appendixname\;\thechapter\;}{\xchaptertitle\;}}}{1pt}{
+% ===== 日志工程定制：章不显示“第X章”，篇内按“第N部分”编号 =====
+\setcounter{secnumdepth}{1}
+\renewcommand{\thesection}{第\arabic{section}部分}
+\renewcommand{\thesubsection}{}
+\renewcommand{\thesubsubsection}{}
+\AtBeginDocument{%
+  \counterwithin{equation}{chapter}%
+  \counterwithin{figure}{chapter}%
+  \counterwithin{table}{chapter}%
+  \renewcommand{\theequation}{\arabic{equation}}%
+  \renewcommand{\thefigure}{\arabic{figure}}%
+  \renewcommand{\thetable}{\arabic{table}}%
+}
+\titleformat{\chapter}[\style]{\bfseries}{}{0pt}{%
   \LARGE\bfseries\color{structurecolor}\filcenter}[]
-\titleformat{\section}[hang]{\bfseries}{
+\titleformat{\section}[hang]{\bfseries}{%
   \Large\bfseries{\color{structurecolor}\thesection}\enspace}{1pt}{%
   \color{structurecolor}\Large\bfseries\filright}
-\titleformat{\subsection}[hang]{\bfseries}{
-  \large\bfseries\color{structurecolor}\thesubsection\enspace}{1pt}{%
+\titleformat{\subsection}[hang]{\bfseries}{}{0pt}{%
   \color{structurecolor}\large\bfseries\filright}
-\titleformat{\subsubsection}[hang]{\bfseries}{
-  \large\bfseries\color{structurecolor}\thesubsubsection\enspace}{1pt}{%
+\titleformat{\subsubsection}[hang]{\bfseries}{}{0pt}{%
   \color{structurecolor}\large\bfseries\filright}
 
 \titlespacing{\chapter}{0pt}{-20pt}{1.3\baselineskip}
@@ -1273,7 +1282,7 @@
 % \renewcommand{\headrule}{}
 \fancypagestyle{plain}{\renewcommand{\headrulewidth}{0pt}\fancyhf{}\renewcommand{\headrule}{}}
 \renewcommand{\sectionmark}[1]{\markright{\thesection\, #1}{}}
-\renewcommand{\chaptermark}[1]{\markboth{\IfAppendix{\appendixname\;\thechapter\, #1}{\xchaptertitle\, #1}}{}}
+\renewcommand{\chaptermark}[1]{\markboth{\IfAppendix{\appendixname\;\thechapter\, #1}{#1}}{}}
 
 
 \renewcommand*{\maketitle}{%
@@ -1448,6 +1457,12 @@
   \renewcommand{\numberline}[1]{%
   \@cftbsnum #1\@cftasnum~\@cftasnumb ~%
   }
+  \setlength{\cftchapindent}{0pt}
+  \setlength{\cftchapnumwidth}{0pt}
+  \setlength{\cftsecindent}{0pt}
+  \setlength{\cftsecnumwidth}{4.3em}
+  \setlength{\cftsubsecindent}{1em}
+  \setlength{\cftsubsecnumwidth}{0pt}
   \g@addto@macro\appendix{%
     % recover \thechapter in the \NR@chapter's \numberline
     \ifELEGANT@Hy@later

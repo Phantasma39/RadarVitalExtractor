@@ -12,7 +12,8 @@
 ├── assets/                   # 封面与日志插图（log02_*.png 等）
 ├── chapters/
 │   ├── log01-2026-12-20.tex  # 第 1 篇日志
-│   └── log02-2026-12-20.tex  # 第 2 篇日志（rebuild Demo 与 chirp 实验）
+│   ├── log02-2026-12-20.tex  # 第 2 篇日志（rebuild Demo 与 chirp 实验）
+│   └── log03-2026-12-21.tex  # 第 3 篇日志（候选窗内 range-bin 选择实验）
 ├── ElegantBook-4.7/          # 原始模板副本（仅参考，可按需删除）
 └── main.pdf                  # 编译产物
 ```
@@ -70,6 +71,9 @@ xelatex main.tex   # 连续跑两次，更新目录与页码（本机 latexmk �
   在 `main.tex` 中用 `\setCJKmainfont[Path=...]` 引入；换机器时改这一处路径即可；
 - 配色使用模板自带的 `color=black`（灰黑，`elegantbook.cls` 内置的 black 色调），不再手工
   `\definecolor` 覆盖封面或章节颜色；
+- 章节标题不显示“第X章”，直接显示 `\chapter{日志 XX（日期）：标题}` 的标题；
+- 每篇日志内部的 `\section` 自动显示为“第N部分”，`\subsection` 不编号；
+  图、表、公式在每篇日志内各自从 1 开始编号（均由 `elegantbook.cls` 的“日志工程定制”段控制）；
 - 表格较宽时用 `\footnotesize`，长路径可用 `\allowbreak` 断行。
 
 ## 约定
