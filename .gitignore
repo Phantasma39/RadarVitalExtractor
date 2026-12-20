@@ -99,3 +99,16 @@ pip-wheel-metadata/
 !日志/assets/cover.jpg
 !日志/main.pdf
 !docs/论文.pdf
+
+# ===== rebuild Demo 运行输出（可重新生成） =====
+rebuild/outputs/
+
+# ===== LaTeX 编译中间产物 =====
+*.aux
+*.toc
+*.bcf
+*.run.xml
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+*.out
