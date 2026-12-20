@@ -23,14 +23,26 @@ Q_IDX = (2, 3, 6, 7)
 # -------------------- 射频参数 --------------------
 FC = 77e9                  # 载频 77 GHz
 LAMBDA = 3e8 / FC          # 波长 ≈ 3.896 mm
-# 注意：SLOPE 与 FS_ADC 来自原 GUI 预设/代码，需与 mmWave Studio 的 Profile 配置核对；
-# 它们不改变文件大小（N=256、24 chirp、6250 帧由文件字节数固定），但会线性缩放距离轴与距离分辨率。
+# 以下参数已按 mmWave Studio 配置截图核对（Profile 0）：
+#   Start Freq 77 GHz, Slope 80 MHz/us, Idle 10 us, TX Start 1 us, ADC Start 6 us,
+#   ADC Samples 256, Sample Rate 10000 ksps, Ramp End Time 50 us,
+#   Chirp: 3 个 chirp 配置（TX0/TX1/TX2 交替）× No of Chirp Loops 8 = 24 chirp/帧，
+#   Frame Periodicity 4 ms, No of Frames 6250。
+# 注意：Studio 显示的 Bandwidth = 4000 MHz 是整段 ramp = 80 MHz/us × 50 us；
+#       ADC 只在 6~31.6 us 采样 256 点，实际采到的带宽 = 80 MHz/us × 25.6 us = 2.048 GHz，
+#       所以距离分辨率按 2.048 GHz 算（7.32 cm），不是按 4 GHz 算（3.75 cm）。
 SLOPE = 80e12              # 调频斜率 80 MHz/us
 FS_ADC = 10e6              # ADC 采样率 10 Msps
+ADC_START_US = 6.0         # ADC 起始时刻（相对 ramp 起始）
+RAMP_END_US = 50.0         # Ramp 结束时刻；整段 sweep = 4 GHz
+SAMPLE_WINDOW_US = NUM_SAMPLES / FS_ADC * 1e6   # 25.6 us，实际被采样的时间窗
 C = 3e8
 
-# 1 个距离 bin 对应的距离
+# 实际采样带宽 B = SLOPE × NUM_SAMPLES / FS_ADC = 2.048 GHz
+SAMPLED_BANDWIDTH_HZ = SLOPE * NUM_SAMPLES / FS_ADC
+# 1 个距离 bin 间距 = 物理距离分辨率 c/(2B)（256 点 FFT 未补零时二者相同）
 RANGE_STEP_M = C * FS_ADC / (2 * SLOPE * NUM_SAMPLES)   # ≈ 0.0732 m (7.32 cm)
+RANGE_RESOLUTION_M = C / (2 * SAMPLED_BANDWIDTH_HZ)     # ≈ 0.0732 m
 NUM_RANGE_BINS = NUM_SAMPLES // 2                       # 只取正距离半边 0..127
 
 # -------------------- 处理默认值 --------------------
