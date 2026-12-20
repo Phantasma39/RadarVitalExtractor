@@ -35,6 +35,17 @@ def range_fft(adc: np.ndarray) -> np.ndarray:
     return spec[..., :cfg.NUM_RANGE_BINS]
 
 
+def range_bins_complex(adc: np.ndarray, bins) -> np.ndarray:
+    """一次算多个 range bin 的复数（比逐个调用 range_bin_complex 快）。
+
+    adc: complex [n, chirp, rx, sample] -> [n, chirp, rx, len(bins)]
+    """
+    bins = np.asarray(bins, dtype=np.float64)
+    k = np.exp(-2j * np.pi * np.outer(bins, _SAMPLE_IDX) / cfg.NUM_SAMPLES)   # [B, 256]
+    kernel = (_WINDOW[None, :] * k).T.astype(np.complex64)                    # [256, B]
+    return adc @ kernel
+
+
 def range_bin_complex(adc: np.ndarray, bin_idx: int) -> np.ndarray:
     """只算某一个 range bin 的复数（DFT 单点），避免整帧 FFT 的耗时/内存。
 

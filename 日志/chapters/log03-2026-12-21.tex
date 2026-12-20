@@ -1,0 +1,543 @@
+% =====================================================================
+%  日志 03 —— 2026-12-21
+%  在“大致距离”附近的小候选窗内选择 range-bin 的方法对比实验
+% =====================================================================
+\chapter{日志 03（2026-12-21）：候选窗内的 range-bin 选择规则对比实验}
+
+\section{本次实验目标}
+
+前两次日志确认了两件事：一是 12 个虚拟通道（3 TX $\times$ 4 RX）按 \code{chirp \% 3}
+分组后组内合成是合理的；二是“每个文件取功率最强的距离门”只是临时方案，
+最强反射往往来自躯干、桌面、支架或近场泄漏，而不是手腕桡动脉。
+
+本次要回答的是一个范围被限制得很小的问题：既然测量摆位的大概距离已知，
+就不必在全部 128 个距离门里搜索，只需要在“大致距离对应的 bin 左右各 2 个 bin”
+内比较，找出一个最好的 bin。于是本次实验的目标是：
+
+\begin{enumerate}[leftmargin=2em]
+  \item 按用户的设计，把 \textbf{可指定的测量范围} 变成候选窗：
+        中心 bin $= \operatorname{round}(d_{\mathrm{cm}} / 7.32)$，取左右各 2 个 bin
+        （\code{--half-width 2}，默认），并排除 bin 0；
+  \item 在候选窗内实现并比较 6 种 bin 选择规则，看哪一种在“没看过的时间段”上
+        仍能选到心率带质量更好的 bin；
+  \item 把每种规则、每个比较指标的定义与定义理由写清楚，避免以后只记得
+        “心率带 SNR 最好”却不知道为什么这样比较。
+\end{enumerate}
+
+本次只改变“选哪个 bin”，不改变后续的相位解缠、位移换算和滤波流程；
+相位解算一律使用已经定下的 \code{phase} 模式（每个 TX 的 8 个 chirp 拼成
+2\,kHz 慢时间序列逐 chirp 解缠，再按帧平均回 250\,Hz）。
+
+\section{候选窗：从“大致距离”到少量候选 bin}
+
+距离步长 $\Delta R = c f_s/(2 K N) \approx 7.32$\,cm/bin，
+\begin{equation}
+  b_{\mathrm{center}} = \operatorname{round}\!\left(\frac{d_{\mathrm{cm}}}{7.32}\right),
+  \qquad
+  \mathcal{W} = \{\max(1, b_{\mathrm{center}}-2),\ \dots,\ \min(127, b_{\mathrm{center}}+2)\}.
+  \label{eq:log03-window}
+\end{equation}
+
+bin 0 表示直流/零距离，附近叠加了 TX--RX 直达泄漏，始终排除；若窗口向低端越过 1，
+就截断到 1。于是：
+
+\begin{table}[H]
+\centering
+\caption{两次实验使用的候选窗（每个约 5 个或更少 bin）}
+\label{tab:log03-windows}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+大致距离 & 候选 bin（距离） & 说明 \\
+\midrule
+15\,cm & bin 1--4：7.3 / 14.6 / 22.0 / 29.3\,cm & 左侧只剩 1 个 bin，bin 0 已排除 \\
+30\,cm & bin 2--6：14.6 / 22.0 / 29.3 / 36.6 / 43.9\,cm & 复核窗，用于验证 bin 4 是否只是边界效应 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+候选窗最多只有 5 个 bin、每个 bin 12 个虚拟通道，所以计算量远小于全 128 bin
+搜索；这也是“选门”可以做到很轻的原因。
+
+\section{选 bin 之前的信号处理}
+
+对每个候选 bin，处理链与 \file{rebuild/demo.py} 一致（详见日志 02）：
+
+\begin{enumerate}[leftmargin=2em]
+  \item 读取原始 int16，按 IIQQ 还原为复杂采样
+        $[F, 24\text{ chirp}, 4\text{ RX}, 256\text{ sample}]$；
+  \item 检测并丢弃开头含整段 0 的帧（\code{warmup}）；
+  \item 每个 chirp 的 256 个采样点乘 Hann 窗后做 256 点 range FFT，
+        只取正半边 128 个 bin（\code{range\_bins\_complex} 等价于只算候选 bin 的单点 DFT）；
+  \item 对每个候选 bin，取复数 $Z_{f,c,rx}$；按 \code{chirp \% 3} 分 TX，每组 8 个 chirp，
+        用 \code{phase} 模式解缠相位：
+        \begin{equation}
+          \phi(t) = \operatorname{unwrap}\!\big(\arg Z(t)\big),\qquad
+          d(t) = \frac{\lambda}{4\pi}\big(\phi(t)-\phi(0)\big),\quad
+          \lambda = \frac{c}{77\,\mathrm{GHz}} \approx 3.896\,\mathrm{mm};
+        \end{equation}
+  \item 得到 $[F, 3\text{ TX}, 4\text{ RX}]$ 的位移序列（$\mu$m），
+        每个通道按时间求中位数参与指标统计（12 个通道先各自计算，再取中位数）。
+\end{enumerate}
+
+所有评估指标都是\textbf{在每个 bin 内部}计算的，不跨 TX 混合相位；
+需要跨通道时只比较带通后的位移波形（见下节相干性定义）。
+
+\section{六种 bin 选择规则：定义与原理}
+
+记第 $r$ 个候选 bin、第 $k$ 个通道的位移序列为 $d_k(t)$，
+其中 $k=(tx,rx)$ 共 12 个通道，$t$ 为 250\,Hz 帧序号。先对每个通道做：
+\begin{itemize}[leftmargin=2em]
+  \item 缺失值线性插值 + 去线性趋势（\code{fill\_and\_detrend}）；
+  \item 4 阶 Butterworth 零相位带通滤波，频率 0.7--2.0\,Hz（SOS 形式
+        \code{sosfiltfilt}），得到 $b_k(t)$；这一频带对应心率约 42--120\,bpm；
+  \item 计算每个通道的指标，再对 12 个通道取\textbf{中位数}作为该 bin 的指标
+        （中位数比均值更稳，个别坏 RX 不会把整格拉坏）。
+\end{itemize}
+
+\subsection{规则 1：最大功率（\code{power}，原基线）}
+
+对候选 bin $r$，把它在所有帧、有效 chirp、4 个 RX 上的功率求平均：
+\begin{equation}
+  P(r) = \frac{1}{F_{\mathrm{valid}}\cdot N_{RX}}
+         \sum_{f}\sum_{c\ \mathrm{valid}}\sum_{rx}
+         \left|X_{f,c,rx}(r)\right|^2,
+  \qquad \hat r_{\mathrm{power}}=\arg\max_{r\in\mathcal W} P(r).
+  \label{eq:log03-power}
+\end{equation}
+这是原 \code{pick\_target\_bin} 的规则，也是多数雷达流程的默认做法。
+它的优点是简单、稳健，不需要相位；但它的物理含义只是“哪个距离门回波最强”，
+并不代表“脉搏最明显”。在腕部数据里，强反射常来自皮肤/肌肉/桌面/躯干，
+所以它是必须放进来对照的基线，而不是推荐规则。
+
+\subsection{规则 2：心率带 RMS 最大（\code{band\_energy}）}
+
+取 0.7--2.0\,Hz 带通后位移的均方根：
+\begin{equation}
+  E_{\mathrm{rms}}(r) = \operatorname{median}_{k=1}^{12}\!
+  \sqrt{\frac{1}{N}\sum_{t} b_k(t)^2},
+  \qquad
+  \hat r_{\mathrm{rms}}=\arg\max_{r\in\mathcal W} E_{\mathrm{rms}}(r).
+  \label{eq:log03-rms}
+\end{equation}
+原理很直接：手腕脉搏的微位移落在心率带，带内能量越大越像有脉搏。
+缺点是它只量“能量”，不区分\textbf{窄带周期成分}与\textbf{带内杂波}：
+呼吸的 3--5 次谐波、身体微动、支架抖动都可能落在 0.7--2.0\,Hz 内，
+使某个 bin 的 RMS 很大却并不是干净脉搏。
+
+\subsection{规则 3：心率带 SNR 最大（\code{cardiac\_snr}）}
+
+对每个通道的去趋势位移 $y_k(t)$，用 Welch 方法估计功率谱密度 $P_k(f)$：
+默认 Hann 窗，分段长度取 $\min(2048,N)$，线性去趋势，频率分辨率约 $0.122$\,Hz。定义
+\begin{equation}
+  S_k(r) = 10\log_{10}
+  \frac{\max_{f\in[0.7,\,2.0]\,Hz} P_k(f)}
+       {\operatorname{median}_{f\in[5,\,30]\,Hz} P_k(f)},
+  \qquad
+  \hat r_{\mathrm{snr}}=\arg\max_{r\in\mathcal W}
+  \operatorname{median}_k S_k(r).
+  \label{eq:log03-snr}
+\end{equation}
+
+为什么要这样定义：
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{分子取带内最大值}而不是带内总能量：脉搏在 0.7--2.0\,Hz 内应表现为一个
+        比较窄的谱峰（心率基频附近），取峰值能突出窄带周期成分，不被整个频带的宽带运动能量带偏；
+  \item \textbf{分母取 5--30\,Hz 的中位 PSD}：高频段基本没有呼吸/心跳基频，
+        主要承载相位噪声和宽带抖动，用\textbf{中位数}而不是均值，可以抵抗个别窄带干扰尖峰；
+        5\,Hz 以上也避开了呼吸谐波最密集的低频区；
+  \item 结果用 dB 表示，是“峰值相对噪声底高出多少”，越高说明“有一个突出的心率带谱峰、
+        且高频噪声底低”；这比单纯 RMS 更接近“脉搏是否清晰可辨”；
+  \item 频带和噪声带的边界来自生理常识（心率 42--120\,bpm、呼吸谐波多在低频），
+        在本次实验中没有针对结果调参；它们在胸部和其他人群数据上是否最优需要另行标定。
+\end{itemize}
+
+\subsection{规则 4：心率带能量占比最大（\code{band\_fraction}）}
+
+\begin{equation}
+  B_k(r) = \frac{\sum_{f\in[0.7,\,2.0]} P_k(f)}
+                {\sum_{f>0.05} P_k(f)},
+  \qquad
+  \hat r_{\mathrm{frac}}=\arg\max_{r\in\mathcal W}
+  \operatorname{median}_k B_k(r).
+  \label{eq:log03-bandfrac}
+\end{equation}
+直觉是“心率带能量占总交流能量的比例最大”。但分母 $f>0.05$\,Hz 包含很宽的
+呼吸基频（0.1--0.5\,Hz）和身体慢漂，这些成分幅度大、随受试者呼吸变化剧烈；
+分母一大，占比就被压低，所以它衡量的是“相对整个低频运动”的比例，
+而不是“谱峰是否干净”。本次结果也显示它是几种规则里最不稳定的之一。
+
+\subsection{规则 5：自相关周期最大（\code{periodicity}）}
+
+对带通后位移 $b_k(t)$ 去均值，计算归一化自相关：
+\begin{equation}
+  R_k[m] = \frac{\sum_{t=0}^{N-1-m} b_k(t)\,b_k(t+m)}
+                {\sum_{t=0}^{N-1} b_k(t)^2},
+  \qquad
+  Q_k(r) = \max_{m:\,0.4\,\mathrm{s}\le m/f_s\le 1.5\,\mathrm{s}} R_k[m].
+  \label{eq:log03-acf}
+\end{equation}
+取滞后 0.4--1.5\,s 对应 40--150\,bpm（比 0.7--2.0\,Hz 频带略宽一点，
+是为了在心率偏低/偏高时仍能覆盖一个完整周期；本次没有看到超出正常范围的可靠脉搏）。
+自相关的物理含义是：若信号是周期波形，则相隔一个心动周期 $T$ 的波形应与自身高度相似，
+$R[m]$ 在 $m\approx f_s T$ 处出现明显峰；对白噪声或杂乱运动则没有稳定峰。
+它对“波形是否重复”敏感，与 SNR 的“谱峰相对噪声底”是互补的判据。
+文献里常用于胸部生命体征的阈值约 0.55，但该阈值不能直接搬到手腕
+（本批 25\,s、30\,$\mu$m 量级信号的实测自相关峰多在 0.3--0.4），所以这里
+只把它作为相对排序的指标，不设绝对阈值。
+
+\subsection{规则 6：综合评分（\code{composite}）}
+
+把 5 个指标在\textbf{同一文件的候选窗内}做标准化后等权相加：
+\begin{equation}
+  z_m(r) = \frac{x_m(r)-\operatorname{median}_{r'\in\mathcal W}x_m(r')}
+                {\operatorname{std}_{r'\in\mathcal W}x_m(r')},
+  \qquad
+  C(r) = \sum_{m\in\mathcal M} z_m(r),\qquad
+  \hat r_{\mathrm{comp}}=\arg\max_{r\in\mathcal W} C(r),
+  \label{eq:log03-composite}
+\end{equation}
+其中 $\mathcal M=\{\text{band\_rms},\ \text{cardiac\_snr},\ \text{periodicity},\
+\text{rx\_coherence},\ \text{neighbor\_coherence}\}$。
+若某个指标在候选窗内标准差接近 0 则该项贡献记为 0（避免除零放大噪声）。
+权重全部取 1，没有调参。这样做的设想是把“带内能量、谱峰对比度、时间周期性、
+同 TX 多 RX 一致性、相邻 bin 一致性”合成一个综合分；但候选窗只有 4--5 个 bin，
+用中位数/标准差做标准化本身波动较大，而且相干性指标可能被共同杂波“刷高”，
+所以它不一定比单一指标好——这正是本次要实验验证的。
+
+\subsection{辅助相干性指标（用于综合评分与诊断）}
+
+除了上述主指标，脚本还计算三个相干性指标，它们不单独作为选择规则，只进入综合评分
+或写入 CSV 供诊断：
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{同 TX 的 RX 一致性}（\code{rx\_coherence}）：同一 TX 组内，
+        4 个 RX 的带通位移两两求 Pearson 相关系数
+        \begin{equation}
+          \rho_{\mathrm{rx}} = \frac{1}{3}\sum_{tx=0}^{2}
+          \frac{1}{\binom{4}{2}}\sum_{rx<rx'}
+          \operatorname{corr}\big(b_{tx,rx},b_{tx,rx'}\big),
+        \end{equation}
+        体现“同一组天线看到的是否是同一条运动波形”。正常腕部数据常为 0.8--0.99。
+  \item \textbf{相邻 bin 一致性}（\code{neighbor\_coherence}）：对候选窗内相邻的
+        bin 对 $(r,r\pm1)$，按相同的 TX/RX 通道配对，求带通位移的 Pearson 相关，
+        再对 12 通道取中位数、对可用邻居取平均：
+        \begin{equation}
+          \rho_{\mathrm{nb}}(r) = \operatorname{mean}_{r'\in\{r-1,r+1\}\cap\mathcal W}\ 
+          \operatorname{median}_{k}\operatorname{corr}\big(b_k(r),b_k(r')\big).
+        \end{equation}
+        由于一个 bin 宽 7.32\,cm、且 Hann 窗主瓣较宽，同一个手腕的运动可能落在相邻
+        bin 上，所以相邻 bin 的相位应相关；但强杂波/整体抖动也会让所有 bin 一起相关，
+        因此它只作辅助，不能单独用来选门。
+  \item \textbf{跨 TX 一致性}（\code{tx\_coherence}）：3 个 TX 组（RX0）带通位移两两相关。
+        不同 TX 位置不同、静态相位不同，跨 TX 波形相关性本来就会因摆位而变差，
+        本次没有把它放入选择评分，仅保存用于后续分析。
+\end{itemize}
+
+\section{比较标准：为什么用 hold-out、自相关、稳定性和 oracle}
+
+\subsection{不能在同一段数据上“自己选自己评”}
+
+如果直接用“选 bin 的指标”在整段数据上评价规则，结果会自证：用 SNR 选出的 bin
+自然是 SNR 最大的，用 RMS 选出的 bin 自然 RMS 最大；即使规则只是在拟合噪声，
+也会显得很好。因此本次采用\textbf{时间 hold-out}：
+
+\begin{enumerate}[leftmargin=2em]
+  \item 每个文件经 warmup 后的全部有效帧记为 $0,\dots,F-1$（本次 $F\approx6150$--$6250$，
+        约 25\,s）；按时间前后对半分：
+        \begin{equation}
+          H_1 = \{0,\dots,\lfloor F/2\rfloor-1\},\qquad
+          H_2 = \{\lfloor F/2\rfloor,\dots,F-1\},
+        \end{equation}
+        每半段约 12.5\,s（约 3100 帧）；
+  \item \textbf{方向 A}：只在 $H_1$ 上计算每个 bin 的指标并用某个规则选出 bin $\hat r$，
+        然后把 $\hat r$ 放到 $H_2$ 上，用 $H_2$ 自己重新计算的指标评价；
+  \item \textbf{方向 B}：反过来，在 $H_2$ 上选、在 $H_1$ 上评价；
+  \item 两个方向合并：10 个文件 $\times 2$ 个方向 $=20$ 次成对评估（每个规则 20 次）。
+\end{enumerate}
+
+\keypoint{hold-out 的含义}：被评估的那一半时间数据完全没有参与“选哪个 bin”，
+所以评价的是规则的\textbf{泛化/稳定性}，而不是它对自己所用指标的拟合程度。
+每一半内部都重新做插值、去趋势、带通滤波、PSD 和自相关（而不是对整段算好再切），
+避免时间边界上的趋势/滤波状态跨半段泄漏。选择“前后对半”而不是“奇偶帧对半”，
+是因为带通滤波、Welch、自相关都需要连续时间序列；前后半段各自仍是完整连续记录，
+物理意义清楚。
+
+局限也要说明：这不是跨受试者/跨天的独立测试集，只是同一段 25\,s 内的时间 hold-out；
+如果某人的脉搏只在某一半出现（非平稳），hold-out 会惩罚这种偶然情况，
+因此还要结合“稳定性”和“全窗指标”一起看，不能只看单一数字。
+
+\subsection{评价指标：每个指标为什么这样定义}
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{hold-out 心率带 SNR（主指标，dB，越高越好）}：在评估半段重新按
+        式~\eqref{eq:log03-snr} 计算所选 bin 的 SNR。选这个作主指标，是因为它直接回答
+        “这个距离门上有没有一个相对高频噪声底足够突出的窄带心率峰”，
+        同时排除了低频呼吸漂移的干扰；但没有同步接触式参考时，它只能证明
+        “谱上像脉搏”，不能证明波形与真实脉搏一致。
+  \item \textbf{hold-out 自相关峰（次指标，0--1，越高越好）}：在评估半段按
+        式~\eqref{eq:log03-acf} 计算所选 bin 的自相关峰。它不依赖 PSD 峰值高度，
+        而是从时域检验“相隔约一个心动周期的波形是否重复”，与 SNR 互补：
+        某个 bin 可能有高 SNR 但波形并不周期（例如窄带干扰）；两者都高更可信。
+        12.5\,s 只有约 10--20 个心动周期，且手腕信号弱，自相关峰本身会偏低；
+        它是相对比较指标，不套用胸部的 0.55 阈值。
+  \item \textbf{hold-out 心率带 RMS（辅助，$\mu$m）}：评估半段带通 RMS。
+        它也被完整记录，但\textbf{不作为主要排序标准}：带内能量大既可能是脉搏强，
+        也可能是呼吸谐波、身体微动或支架抖动；本实验里高 RMS 的 bin 往往伴随
+        更大的运动伪影，所以 RMS 更大不等于脉搏更清晰。
+  \item \textbf{选择稳定性（stability，\%）}：对同一文件分别用 $H_1$ 和 $H_2$
+        独立选 bin，统计两次选到同一个 bin 的比例（分母为文件数 10）。
+        为什么定义它：若规则主要靠噪声/随机尖峰，前后半段很可能选到不同 bin；
+        稳定性高说明选择对时间变化不敏感。注意“稳定”不等于“正确”：
+        最大功率规则因为总选固定强反射体，稳定性可以很高（90\%）但 SNR 很低，
+        所以稳定性和质量必须一起看。
+  \item \textbf{胜/平/负（相对最大功率，按 SNR）}：在每一对（文件，方向）上比较
+        某规则与 \code{power} 基线选出的 bin 的 hold-out SNR 差；
+        $|\Delta|<10^{-9}$\,dB 记为平（通常意味着两者选中了同一个 bin），
+        正为胜、负为负。它回答“换成这个规则，在哪些情况下真的改变了选择、且变好了”。
+        同时记录平均 $\Delta$SNR（dB），避免只看胜负次数忽略改善幅度。
+  \item \textbf{oracle 上限}：在每一个评估半段，直接遍历候选窗内所有 bin，
+        取该半段 hold-out SNR 的最大值（或自相关峰的最大值）。
+        它不是可实现的选择规则（需要偷看评估段的答案），只是“如果盲选完全正确
+        最多能有多好”的上界。某规则离 oracle 越近，说明它错失的候选 bin 越少。
+\end{itemize}
+
+本次评估的主报告口径是：\textbf{hold-out 心率带 SNR 为主，自相关峰为辅，
+稳定性与胜/平/负辅助判断，oracle 提供上限参考}；RMS 与占比等只作为诊断，
+不用来宣布“最好”。
+
+\section{实验结果}
+
+\subsection{实验设置}
+
+\begin{itemize}[leftmargin=2em]
+  \item 数据：\file{G:\textbackslash data\_summer\textbackslash 腕部} 中随机抽取 10 个
+        \file{.bin}（\code{--seed 0}），全部帧参与（丢弃各自 warmup 帧后约 6128--6250 帧，
+        有效 chirp 比例均为 1.0000）；
+  \item 随机抽到的文件：\file{yjh\_11}、\file{lqb\_3}、\file{tm\_5}、\file{z\_19}、
+        \file{lxx\_17}、\file{2\_1}、\file{hqb\_15}、\file{person5\_10}、
+        \file{person4\_14}、\file{lwy\_3}；
+  \item 合成方式：\code{phase}（逐 chirp 2\,kHz 解缠后按帧平均）；
+  \item 第一轮按论文中的 15\,cm 设中心窗（bin 1--4）；因为结果多落在窗边 bin 4，
+        又用同一批文件按 30\,cm 中心窗（bin 2--6）复跑，检验 bin 4 是否窗口边界造成；
+  \item 所有规则阈值来自生理先验（0.7--2.0\,Hz 心率带、5--30\,Hz 噪声带、
+        0.4--1.5\,s 自相关滞后），未在本次 10 个文件上调参；
+  \item 每个文件约 10--12\,s 解码计算，10 文件总耗时约 110\,s（15\,cm 轮）与约 45\,s
+        （30\,cm 轮，文件缓存命中）。
+\end{itemize}
+
+\subsection[第一轮：15 cm 候选窗（bin 1--4）]{第一轮：15\,cm 候选窗（bin 1--4）}
+
+\begin{table}[H]
+\centering
+\caption{15\,cm 中心窗（bin 1--4）下各规则的 hold-out 汇总（10 文件、双向共 20 次评估）}
+\label{tab:log03-res15}
+\footnotesize
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.20\textwidth}>{\raggedright\arraybackslash}X c c c c@{}}
+\toprule
+规则 & 选择依据 & hold-out SNR (dB) & 自相关峰 & 稳定性 & $\Delta$SNR vs 功率 (dB) \\
+\midrule
+最大功率 & $\max P(r)$ & 28.57 & 0.306 & 90\% & 0 \\
+心率带 RMS & $\max E_{\mathrm{rms}}$ & 30.80 & 0.358 & 60\% & +2.23 \\
+心率带 SNR & $\max S$ & \textbf{31.13} & \textbf{0.368} & \textbf{80\%} & \textbf{+2.55} \\
+心率带占比 & $\max B$ & 26.29 & 0.332 & 50\% & $-2.28$ \\
+自相关周期 & $\max Q$ & 28.25 & 0.342 & 20\% & $-0.33$ \\
+综合评分 & $\max C$ & 30.76 & 0.356 & \textbf{80\%} & +2.18 \\
+\midrule
+oracle 上限 & 事后遍历取最大 & 32.05 & 0.411 & --- & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+在 15\,cm 窗里，心率带 SNR 规则已经是最高的（31.13\,dB，比功率基线高 2.55\,dB），
+稳定性 80\%，并且与综合评分并列最高；自相关周期选择不稳定（20\%），
+带内占比更差（26.29\,dB，甚至低于基线）。胜/平/负：心率带 SNR 为 8/10/2
+（大量平局是因为多数时候它与功率规则选中了同一个 bin）。
+
+但有一个值得警惕的现象：心率带 SNR、RMS、综合评分在 10 个文件里都多次选中
+\textbf{窗边的 bin 4（29.3\,cm）}，功率规则则多为 bin 4（7 次）、bin 1（3 次）；
+各候选 bin 的全窗平均 SNR 为 bin 1 24.43\,dB、bin 2 22.50\,dB、bin 3 29.79\,dB、
+bin 4 31.36\,dB，\textbf{bin 2（14.6\,cm）反而是最低的}。这可能是两种情况：
+链路/近场泄漏使 bin 2 的弱反射被压住，真正的脉搏源其实在更远一点的位置；
+或者 bin 4 只是另一个强运动散射体。因此不能直接把 15\,cm 窗的结果当作最终摆位结论，
+需要把窗移开再验一次。
+
+\subsection[第二轮：30 cm 候选窗（bin 2--6）与正式结果]{第二轮：30\,cm 候选窗（bin 2--6）与正式结果}
+
+保持同一批 10 个文件、同一 \code{seed 0}，只把中心距离改成 30\,cm
+（中心 bin 4，候选 bin 2--6）。汇总结果如下（双向 20 次评估）：
+
+\begin{table}[H]
+\centering
+\caption{30\,cm 中心窗（bin 2--6）下各规则的 hold-out 汇总（10 文件、双向共 20 次评估）}
+\label{tab:log03-res30}
+\footnotesize
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.20\textwidth}>{\raggedright\arraybackslash}X c c c c c@{}}
+\toprule
+规则 & 选择依据 & hold-out SNR (dB) & 自相关峰 & 稳定性 & $\Delta$SNR vs 功率 (dB) & 胜/平/负 \\
+\midrule
+最大功率 & $\max P(r)$ & 25.71 & 0.319 & 90\% & 0 & 0/20/0 \\
+心率带 RMS & $\max E_{\mathrm{rms}}$ & 30.25 & 0.354 & 60\% & +4.54 & 17/0/3 \\
+心率带 SNR & $\max S$ & \textbf{31.15} & \textbf{0.364} & \textbf{70\%} & \textbf{+5.45} & \textbf{19/1/0} \\
+心率带占比 & $\max B$ & 26.79 & 0.342 & 60\% & +1.08 & 8/6/6 \\
+自相关周期 & $\max Q$ & 27.40 & 0.341 & 10\% & +1.70 & 11/2/7 \\
+综合评分 & $\max C$ & 30.01 & 0.358 & 50\% & +4.31 & 16/2/2 \\
+\midrule
+oracle 上限 & 事后遍历取最大 & 32.70 & 0.429 & --- & --- & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+各候选 bin 的全窗平均指标（同一批文件）进一步说明“为什么选门不能只看功率”：
+
+\begin{table}[H]
+\centering
+\caption{30\,cm 窗各候选 bin 的平均指标（全窗，跨 10 文件平均）}
+\label{tab:log03-bins30}
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{@{}c c c c c c X@{}}
+\toprule
+bin & 距离 (cm) & 平均功率 (dB) & 心率带 SNR (dB) & 自相关峰 & 带内 RMS ($\mu$m) & 邻 bin 相干 \\
+\midrule
+2 & 14.6 & 80.3 & 22.50 & 0.319 & 2.39 & $-0.44$ \\
+3 & 22.0 & 79.5 & 29.79 & 0.335 & 6.44 & 0.13 \\
+\textbf{4} & \textbf{29.3} & 82.5 & \textbf{31.36} & 0.304 & 11.10 & 0.45 \\
+5 & 36.6 & 75.5 & 27.11 & 0.335 & 22.63 & 0.18 \\
+6 & 43.9 & 84.5 & 25.51 & 0.332 & 2.09 & 0.16 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+关键观察：
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{最大功率规则在 10 个文件里有 9 个选 bin 6（43.9\,cm）}，而 bin 6
+        的平均心率带 SNR 只有 25.51\,dB，是几个候选里偏低的；功率最大只代表
+        回波强（可能是远处躯干/支架），不代表脉搏清楚；
+  \item \textbf{心率带 SNR 规则 10 个文件里选 bin 6 为 0 次}：选 bin 3 三次、
+        bin 4 六次、bin 5 一次；hold-out SNR 31.15\,dB 比功率基线高 5.45\,dB，
+        20 次评估里 19 胜 1 平 0 负，是所有规则里唯一几乎全面胜出的；
+  \item 它距离 oracle（32.70\,dB）只有 1.55\,dB，说明在 5 个候选 bin 里
+        已基本挑到最好的一个，剩余差距来自半段噪声与非平稳性；
+  \item 心率带 RMS 规则也有明显提升（+4.54\,dB），但 10 个文件里 5 次选 bin 5：
+        bin 5 的平均 RMS 高达 22.63\,$\mu$m 却 SNR 只有 27.11\,dB，
+        这正是“大能量不等于干净脉搏”的典型；它的 hold-out SNR 平台也低于 SNR 规则，
+        稳定性仅 60\%；
+  \item 心率带占比、自相关周期单独使用都不好：前者受 0.05--0.7\,Hz 呼吸/慢漂能量影响，
+        后者在 12.5\,s 弱信号半段上自相关峰不稳定（稳定性只有 10\%）；
+  \item 综合评分（30.01\,dB）没有超过单纯的心率带 SNR（31.15\,dB），
+        稳定性还从 70\% 降到 50\%：把 5 个 z-score 等权相加后，相干性指标
+        可能奖励“多个 bin 一起被同一团运动带动”的情况，在只有 4--5 个候选的窗口里
+        z-score 本身也不稳；结论是\textbf{先保持简单规则，综合评分留作后续有参考真值时再调权重}。
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{assets/log03_bin_selection_center30.png}
+  \caption{30\,cm 窗（bin 2--6）实验汇总。左上/右上：6 种规则的 hold-out 心率带 SNR 与自相关峰均值（虚线为 oracle 上限）；左下：H1/H2 选择稳定性；右下：各候选 bin 的平均 SNR 与自相关峰（跨 10 文件）}
+  \label{fig:log03-center30}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{assets/log03_bin_selection_center15.png}
+  \caption{15\,cm 窗（bin 1--4）对照实验结果，布局同上。心率带 SNR 规则同样最好，但优势较小（+2.55\,dB），且首选集中在窗边 bin 4，因此促成了 30\,cm 窗的复核}
+  \label{fig:log03-center15}
+\end{figure}
+
+\section{结论、局限与下一步}
+
+\subsection{本次结论}
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{候选窗设计可行}：给定大致距离，在中心 bin 左右各 2 个 bin、
+        排除 bin 0 的窗口内选门，只有 4--5 个候选、12 个通道，计算量很小，
+        不需要全 128 bin 搜索。
+  \item \textbf{推荐规则：在候选窗内选“心率带 SNR 最大”的 bin}，即
+        \begin{equation}
+          \hat r = \arg\max_{r\in\mathcal W}
+          \operatorname{median}_{k=1}^{12}
+          10\log_{10}\frac{\max_{f\in[0.7,2.0]}P_k(f)}
+          {\operatorname{median}_{f\in[5,30]}P_k(f)}.
+        \end{equation}
+        30\,cm 窗下相对最大功率提升 5.45\,dB，19 胜 1 平 0 负，稳定性 70\%；
+        15\,cm 窗下也最好（+2.55\,dB，稳定性 80\%）。
+        它直接用“窄带心率峰 vs 高频噪声底”判断，比最大功率更接近“脉搏清晰度”，
+        比 RMS 更能排除带内运动/呼吸谐波，比自相关更稳，比综合分更简单。
+  \item \textbf{数据提示这批夏季“腕部”文件的高心率带 SNR 峰集中在 bin 4（约 29\,cm）}，
+        不是 15\,cm 附近的 bin 2（14.6\,cm 平均 SNR 最低，只有 22.50\,dB）。
+        这可能意味着实际测量距离更接近 30\,cm，而不是论文所写的 15\,cm；
+        在把规则固化进处理链之前，需要先确认当时的真实摆位距离，并按实际距离设置
+        \code{--center-cm}。
+\end{enumerate}
+
+\subsection{局限}
+
+\begin{itemize}[leftmargin=2em]
+  \item 只有 10 个随机文件、一个随机种子（\code{seed 0}），且没有跨受试者/跨天
+        划分测试集；结论需要在 30--50 个文件上复核，最好按受试者分组；
+  \item 没有同步接触式参考（PPG/压电/血压袖带），所谓“最好的 bin”目前只等于
+        “心率带频谱质量最好的 bin”，不能证明波形与真实桡动脉脉搏一致，
+        也不能证明形态（重搏波等）正确；
+  \item 频带 0.7--2.0\,Hz、噪声带 5--30\,Hz、自相关滞后 0.4--1.5\,s 来自生理先验，
+        尚未在 77\,GHz 腕部数据上系统标定；12.5\,s 的 hold-out 半段使 Welch 频率分辨率
+        约 0.122\,Hz（约 7\,bpm），对低心率/呼吸谐波接近时可能不够细；
+  \item 候选 bin 里同时包含泄漏主瓣、强反射与近场散射，“心率带 SNR 最大”只是相对
+        最好的一个，不代表该 bin 内没有混入其他回波；DC/IQ 校正、邻 bin 合并、
+        距离--角度波束仍会继续改善。
+\end{itemize}
+
+\subsection{下一步目标}
+
+\begin{itemize}[label=$\square$, leftmargin=2em]
+  \item 先确认夏季腕部实验的真实雷达--手腕距离（10 个随机文件都指向约 29\,cm，
+        请对照摆位记录或重看采集照片）；
+  \item 如果确认约 30\,cm，把 \file{demo.py} 的“最大功率选 bin”替换成
+        “\code{--center-cm} 的 $\pm2$ 窗口内最大心率带 SNR”，并保留无可靠信号时
+        输出“无有效脉搏”的开关；
+  \item 抽 30--50 个文件（按受试者分组、多个 seed）复核规则排序，并补一次同步
+        PPG/压电采集作为真值，验证 SNR 选出的 bin 与参考脉搏波形的相关性；
+  \item 在候选窗内再试“SNR + 邻 bin 一致性”作为置信度或平局打破规则，
+        以及 DC/IQ 椭圆校正后再比较各规则（目前所有指标都建立在未做圆拟合的
+        简单位移上）；
+  \item 若心率带 SNR 最大值仍检测不到可靠峰，则输出无脉搏标记，不用强制选一个 bin。
+\end{itemize}
+
+\section{本阶段产出与复现}
+
+\begin{table}[H]
+\centering
+\caption{本次选门实验的代码与结果文件}
+\label{tab:log03-files}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+文件 / 目录 & 作用 \\
+\midrule
+\file{rebuild/bin\_selection\_study.py} & 15/30\,cm 候选窗、6 种规则、hold-out 评估、CSV/JSON/图 \\
+\file{rebuild/core.py} & 新增 \code{range\_bins\_complex}（一次读取多个候选 bin） \\
+\file{rebuild/outputs/bin\_selection\_study/} & 15\,cm 对照结果（summary.json、bin\_metrics.csv、method\_evals.csv、汇总图） \\
+\file{rebuild/outputs/bin\_selection\_study\_center30/} & 30\,cm 正式结果（同上四种输出） \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+复现命令（在项目根目录运行）：
+\begin{verbatim}
+.venv/Scripts/python.exe rebuild/bin_selection_study.py \
+    --center-cm 15 --n 10 --seed 0 \
+    --out-dir rebuild/outputs/bin_selection_study
+.venv/Scripts/python.exe rebuild/bin_selection_study.py \
+    --center-cm 30 --n 10 --seed 0 \
+    --out-dir rebuild/outputs/bin_selection_study_center30
+\end{verbatim}
+
+脚本参数：\code{--center-cm} 或 \code{--center-bin} 指定大致距离/中心 bin，
+\code{--half-width} 默认 2，\code{--frames 0} 用全部帧，
+\code{--chirp-method phase} 为默认合成方式；
+输出包括 \file{summary.json}、\file{bin\_metrics.csv}（逐文件逐 bin 的全窗/H1/H2 指标）、
+\file{method\_evals.csv}（逐文件逐方向的 hold-out 评估）与汇总图 PNG。
