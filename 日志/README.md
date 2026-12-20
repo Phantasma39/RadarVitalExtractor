@@ -9,15 +9,18 @@
 ├── main.tex                  # 主文件（标题页、目录、按顺序引入各章）
 ├── elegantbook.cls           # 模板类文件
 ├── assets/cover.jpg          # 封面图
+├── assets/                   # 封面与日志插图（log02_*.png 等）
 ├── chapters/
-│   └── log01-2026-12-20.tex  # 第 1 篇日志（已写入）
+│   ├── log01-2026-12-20.tex  # 第 1 篇日志
+│   └── log02-2026-12-20.tex  # 第 2 篇日志（rebuild Demo 与 chirp 实验）
 ├── ElegantBook-4.7/          # 原始模板副本（仅参考，可按需删除）
 └── main.pdf                  # 编译产物
 ```
 
 ## 新增一篇日志
 
-1. 在 `chapters/` 下新建文件，命名建议 `log02-2026-12-27.tex`（ASCII 文件名，避免 XeLaTeX 路径问题）。
+0. **只在用户明确要求写日志时新增一篇**；一篇日志对应一次完整实验过程，不自动追加。
+1. 在 `chapters/` 下新建文件，命名建议 `log03-YYYY-MM-DD.tex`（ASCII 文件名，避免 XeLaTeX 路径问题）。
 2. 复制 `chapters/log01-2026-12-20.tex` 的骨架，或直接用下面的模板。
 3. 在 `main.tex` 的 `\end{document}` 之前加一行：
 
@@ -29,7 +32,7 @@
 
 ```bash
 cd 日志
-latexmk -xelatex main.tex
+xelatex main.tex   # 连续跑两次，更新目录与页码（本机 latexmk 的 perl 路径有问题）
 ```
 
 生成的 `main.pdf` 即最新日志合集。
@@ -58,6 +61,16 @@ latexmk -xelatex main.tex
   \item ...
 \end{itemize}
 ```
+
+## 版式设置（main.tex）
+
+- 正文 12pt，`\documentclass[...,12pt,...]`；
+- 中文使用系统字体「京華老宋体」（KingHwaOldSong），文件位于
+  `C:/Users/Phantasma/AppData/Local/Microsoft/Windows/Fonts/京華老宋体v3.0.ttf`，
+  在 `main.tex` 中用 `\setCJKmainfont[Path=...]` 引入；换机器时改这一处路径即可；
+- 配色使用模板自带的 `color=black`（灰黑，`elegantbook.cls` 内置的 black 色调），不再手工
+  `\definecolor` 覆盖封面或章节颜色；
+- 表格较宽时用 `\footnotesize`，长路径可用 `\allowbreak` 断行。
 
 ## 约定
 

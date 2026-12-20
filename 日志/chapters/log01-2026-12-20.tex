@@ -59,7 +59,7 @@ ADC 采样率 & $1\times10^{7}$\,Hz \\
 
 \subsection{已实现的处理链路}
 
-现有主流程（\file{src/radar\_project/} 与 \file{gui.py} 各有一套实现）：
+现有主流程（\file{src/radar\_project/\allowbreak } 与 \file{gui.py} 各有一套实现）：
 
 \begin{enumerate}[leftmargin=2em]
   \item \code{read\_and\_decode}：读取 DCA1000 原始 int16，按 IIQQ 还原 4 路 RX 复数，
@@ -384,20 +384,21 @@ $\to$ 分块 DC $\to$ 0.5--12\,Hz SOS 滤波；与参考脉搏单周期相关 $r
 \centering
 \caption{核心文件与当前状态}
 \label{tab:files}
-\small
+\footnotesize
+\renewcommand{\file}[1]{\texttt{#1}}
 \renewcommand{\arraystretch}{1.15}
-\begin{tabularx}{\textwidth}{l l X}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.43\textwidth}>{\raggedright\arraybackslash}p{0.19\textwidth}X@{}}
 \toprule
 文件 & 作用 & 状态 / 待办 \\
 \midrule
-\file{src/radar\_project/utils.py} & 原始 bin 解码、reshape、虚拟通道 & 需核对 chirp$\to$TX 映射 \\
-\file{src/radar\_project/range\_fft.py} & Range FFT、目标 bin 取复数 & 需加窗、改为分块流式 \\
-\file{src/radar\_project/DC\_Eliminate.py} & 圆拟合 DC 估计 & 需改椭圆/分块/真正 LM，与论文对齐 \\
-\file{src/radar\_project/displacement\_processing.py} & 相位$\to$位移、滤波、保存 & 需改逐 chirp 解缠、SOS 滤波、统一默认值 \\
-\file{src/radar\_project/Judge.py} & 随机森林通道质量 & 特征与验证协议需重做 \\
-\file{src/radar\_project/Select.py} & 质量模型训练脚本 & 需按受试者分组、校准、追溯标签 \\
-\file{src/radar\_project/gui.py} & 界面、批处理、可视化 & 与 main.py 统一到同一管线 \\
-\file{src/radar\_project/main.py} & 命令行单文件入口 & 参数硬编码，待配置化 \\
+\file{src/radar\_project/\allowbreak utils.py} & 原始 bin 解码、reshape、虚拟通道 & 需核对 chirp$\to$TX 映射 \\
+\file{src/radar\_project/\allowbreak range\_fft.py} & Range FFT、目标 bin 取复数 & 需加窗、改为分块流式 \\
+\file{src/radar\_project/\allowbreak DC\_Eliminate.py} & 圆拟合 DC 估计 & 需改椭圆/分块/真正 LM，与论文对齐 \\
+\file{src/radar\_project/\allowbreak displacement\_processing.py} & 相位$\to$位移、滤波、保存 & 需改逐 chirp 解缠、SOS 滤波、统一默认值 \\
+\file{src/radar\_project/\allowbreak Judge.py} & 随机森林通道质量 & 特征与验证协议需重做 \\
+\file{src/radar\_project/\allowbreak Select.py} & 质量模型训练脚本 & 需按受试者分组、校准、追溯标签 \\
+\file{src/radar\_project/\allowbreak gui.py} & 界面、批处理、可视化 & 与 main.py 统一到同一管线 \\
+\file{src/radar\_project/\allowbreak main.py} & 命令行单文件入口 & 参数硬编码，待配置化 \\
 \file{docs/项目重启评审与建议.md} & 详细评审报告 & 本日志的展开版，供查阅证据与清单 \\
 \bottomrule
 \end{tabularx}

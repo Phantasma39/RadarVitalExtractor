@@ -1,0 +1,254 @@
+% =====================================================================
+%  日志 02 —— 2026-12-20
+%  rebuild 基础 Demo 与 chirp 合成策略实验
+% =====================================================================
+\chapter{日志 02（2026-12-20）：rebuild 基础 Demo 与 chirp 合成策略实验}
+
+\section{本次实验目标}
+
+重启后的第一步不急着加入新算法，而是先在新目录 \file{rebuild/} 里从零搭一个
+“读得对、看得清、能复现”的最小 Demo，并回答第一个方法问题：
+
+\begin{enumerate}[leftmargin=2em]
+  \item 每帧 24 个 chirp 应该\textbf{只选一个}，还是\textbf{平均}？如果要平均，应该怎么分组？
+  \item 在动手改处理链路之前，先确认这批夏季数据（\file{G:\textbackslash data\_summer\textbackslash 腕部}）
+        本身有哪些必须处理的问题。
+  \item 每次实验都从数据目录随机抽取文件（记录随机种子），避免只对某一个好看的样本调参。
+\end{enumerate}
+
+本阶段的边界：只做最基本的处理（解码、Hann 窗 range FFT、选最强距离门、chirp 合成、
+相位转位移、去线性趋势、PSD），不做 DC 圆拟合、不做距离--角度波束、不做质量模型。
+
+\section{数据与实验设置}
+
+\subsection{数据与采集参数}
+
+数据目录共有 \textbf{962} 个 \file{.bin}，每个文件 614{,}400{,}000 B，与下列配置完全吻合：
+
+\begin{table}[H]
+\centering
+\caption{本次实验使用的采集与雷达参数}
+\label{tab:log02-params}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+项目 & 取值 & 说明 \\
+\midrule
+帧数 / 帧率 & 6250 帧 @ 250\,Hz & 25.00\,s \\
+每帧 chirp 数 & 24 & 3 个 TX 交替发射，每个 TX 8 个 chirp \\
+接收通道 & 4 RX（Complex，IIQQ） & 每个采样位置 8 个 int16：[I0 I1 Q0 Q1 I2 I3 Q2 Q3] \\
+ADC 采样点 & 256 / chirp & Hann 窗，256 点 FFT，取正距离半边 128 个 bin \\
+载频 / 波长 & 77\,GHz / 3.896\,mm & $\lambda/4 \approx 0.975$\,mm \\
+调频斜率 / ADC 采样率 & 80\,MHz/$\mu$s / 10\,Msps & 扫频带宽约 2.048\,GHz \\
+距离步长 & 7.32\,cm/bin & $\Delta R = c f_s /(2 K N)$；真实分辨率由带宽决定 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{随机抽样与评价指标}
+
+用 \code{--seed 0} 从 962 个文件中随机抽取 8 个，覆盖不同受试者/不同摆位：
+\file{yjh\_11}、\file{lqb\_3}、\file{tm\_5}、\file{z\_19}、\file{lxx\_17}、\file{2\_1}、
+\file{hqb\_15}、\file{person5\_10}。
+
+在同一个目标距离门、同一批帧上对 4 种 chirp 用法做配对比较：
+
+\begin{itemize}[leftmargin=2em]
+  \item \code{select}：每帧每 TX 只取第 1 个有效 chirp（相当于只用 1/8 的数据）；
+  \item \code{coherent}：每帧每 TX 的 8 个 chirp 先做复数平均，再取相位；
+  \item \code{phase}（默认）：每帧每 TX 的 8 个 chirp 拼成 2\,kHz 慢时间序列，
+        逐 chirp 解缠后转位移，再按帧平均；
+  \item \code{all24}（对照）：不区分 TX，把 24 个 chirp 直接复数平均（预期是错误做法）。
+\end{itemize}
+
+指标（每个文件/每个通道先算，再取中位数）：
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{高频相位噪声}：位移序列中 $>10$\,Hz 部分的 RMS（$\mu$m），越低越好；
+  \item \textbf{心率带峰值 SNR}：0.7--2.0\,Hz 内最大 PSD 与 5--30\,Hz 中位 PSD 之比（dB），越高越好；
+  \item 另外记录位移 std、心率带能量占比、相干增益、帧内 8 个 chirp 的位移离散度。
+\end{itemize}
+
+\section{运行过程与观察}
+
+\subsection{第一步：数据体检 —— 开头存在零填充帧}
+
+解码后发现，约 85\% 的文件在开头有连续的“整段 0”：一个采样位置的 8 个 int16 全为 0，
+成块出现（常见长度 273 或 637 个采样位置），边界不按 chirp 对齐；丢弃后其余 6000 多帧完全正常。
+形态上像是 DCA1000 起采阶段的成包丢数后被补零。各文件开头受影响的帧数为 0--122 帧（0--0.5\,s），
+例如 \file{hqb\_15} 为 0 帧、\file{2\_1} 为 1 帧、\file{yjh\_11} 为 97 帧、\file{lxx\_17} 为 122 帧。
+
+处理方式：\code{io\_bin.detect\_warmup()} 读取前 300 帧，找到最后一个含整段 0 的帧并丢弃到该帧为止；
+之后有效 chirp 比例为 1.0000。若不处理，开头这几十帧会把相位解缠和 chirp 平均直接带坏。
+
+\subsection{第二步：确认 chirp 与 TX 的对应关系}
+
+对正常帧检查 24 个 chirp 的幅度和慢时间相位，证据一致指向\textbf{交错映射 \code{chirp \% 3}}：
+
+\begin{itemize}[leftmargin=2em]
+  \item 幅度以 3 为周期。例如 \file{yjh\_11} 三个 TX 的幅度约为 472 / 327 / 358（ADC 计数），
+        第 $c$、$c{+}3$、$c{+}6$ … 个 chirp 属于同一组；
+  \item 同一组（$c \bmod 3$ 相同）的 chirp 在目标距离门上的慢时间复相关系数约 0.98--1.00，
+        相对相位差约 0；
+  \item 不同组之间存在静态相位差（0.6--2.0\,rad，取决于目标相对天线阵面的角度），
+        这正是不能跨 TX 直接做复数平均的原因；
+  \item 少数文件（如 \file{c} 组，以及本次抽到的 \file{lqb\_3}、\file{person5\_10}）
+        在所选距离门上三组相位几乎相同（0.02--0.24\,rad），可能是目标接近法线方向或只开了一个 TX；
+        无论哪种情况，按 \code{\% 3} 分组都不会出错。
+\end{itemize}
+
+\subsection{第三步：不同文件的摆位/距离门差异很大}
+
+扫描 962 个文件第一帧的平均距离像，最强 bin 的分布为：88\,cm 222 个、117\,cm 138 个、
+110\,cm 125 个、7\,cm 111 个、44\,cm 90 个、81\,cm 57 个、190\,cm 40 个，其余一直分布到 350\,cm。
+因此 Demo 不写死距离门，而是每个文件自动取跳过 bin 0 后的最强 bin；同时必须记住：
+\textbf{最强反射不一定是手腕/动脉}，它可能是身体、桌面或支架。
+
+另外，抽到近距 bin 1（7\,cm）的文件中，有些并没有脉搏成分。例如 \file{sxj\_8}、\file{hzh\_11}：
+位移 std 只有 1.0--1.1\,$\mu$m，$>10$\,Hz 能量占 86\%--87\%，0.8--2\,Hz 仅占 1\%--2\%，
+基本是相位噪声。这说明“随机抽样看真实分布”很有必要，不能只挑好看的文件下结论。
+
+\subsection{第四步：8 个文件的 chirp 合成对比}
+
+8 个文件的目标距离门与丢失帧数如下：
+
+\begin{table}[H]
+\centering
+\caption{随机抽取的 8 个文件及自动选出的目标距离门（seed=0）}
+\label{tab:log02-files}
+\small
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{l c c c c c}
+\toprule
+文件 & 丢弃开头帧 & 目标 bin & 距离 (cm) & TX 间相位差 (rad) & TX 相位模式 \\
+\midrule
+\file{adc\_data\_Raw\_yjh\_11} & 97 & 26 & 190 & 0.63 & 有相位差 \\
+\file{adc\_data\_Raw\_lqb\_3} & 52 & 12 & 88 & 0.24 & 同相 \\
+\file{adc\_data\_Raw\_tm\_5} & 104 & 22 & 161 & 1.31 & 有相位差 \\
+\file{adc\_data\_Raw\_z\_19} & 117 & 12 & 88 & 0.87 & 有相位差 \\
+\file{adc\_data\_Raw\_lxx\_17} & 122 & 7 & 51 & 0.84 & 有相位差 \\
+\file{adc\_data\_Raw\_2\_1} & 1 & 15 & 110 & 1.10 & 有相位差 \\
+\file{adc\_data\_Raw\_hqb\_15} & 0 & 6 & 44 & 1.62 & 有相位差 \\
+\file{adc\_data\_Raw\_person5\_10} & 24 & 23 & 168 & 0.09 & 同相 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+汇总结果（各文件 12 个通道中位数的中位数）：
+
+\begin{table}[H]
+\centering
+\caption{四种 chirp 用法的对比（8 个随机文件，12 通道中位数）}
+\label{tab:log02-chirp}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{l c c c X}
+\toprule
+方法 & 高频噪声 ($\mu$m) & 心率带 SNR (dB) & 位移 std ($\mu$m) & 说明 \\
+\midrule
+\code{select} & 2.14 & 31.30 & 17.88 & 每 TX 只用 1 个 chirp \\
+\code{coherent} & 1.29 & 33.16 & 17.96 & 与 select 相比：降噪 +2.96\,dB，SNR +1.61\,dB \\
+\code{phase} & 1.29 & 33.16 & 17.96 & 与 select 相比：降噪 +2.96\,dB，SNR +1.59\,dB \\
+\code{all24}（对照） & 1.74 & 33.37 & 33.54 & 位移幅度被抬高近 2 倍，波形失真 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+关键观察：
+\begin{itemize}[leftmargin=2em]
+  \item \code{coherent} 与 \code{phase} 的指标几乎逐位相同；每文件平均相干增益（平均后幅度与平均幅度之比）
+        为 0.9999--1.0000，帧内 8 个 chirp 的位移离散度只有
+        1.3--3.6\,$\mu$m。说明在 3.5\,ms 一帧内手部运动极小，先平均再取相位不会损失波形；
+  \item 只用 1 个 chirp 会浪费 7/8 的采样：噪声高约 3\,dB，心率带 SNR 低约 1.6\,dB，
+        而且每个文件都是同一方向；
+  \item 8 个 chirp 平均的理论降噪上限约 9\,dB，实测只有约 3\,dB，说明 $>10$\,Hz 成分里
+        有相当一部分是 8 个 chirp 共有的真实微动/抖动，而不是独立的加性白噪声；
+  \item 不分组直接平均 24 个 chirp（\code{all24}）在 TX 间有相位差时会把不同方向的静态相位
+        混在一起，等效于对位移做了非线性映射：std 从约 18\,$\mu$m 被抬到 33.5\,$\mu$m，
+        且 \file{hqb\_15} 上 SNR 从 22.2\,dB 降到 19.7\,dB。它不是“更好的平均”。
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{assets/log02_chirp_study.png}
+  \caption{8 个随机文件上四种 chirp 合成方式的对比（12 通道中位数）：上图为 $>10$\,Hz 高频噪声 RMS，下图为心率带（0.7--2.0\,Hz）峰值 SNR}
+  \label{fig:log02-chirp-study}
+\end{figure}
+
+\subsection{单文件 Demo 示例（\file{yjh\_11}，bin 26）}
+
+以随机抽到的 \file{adc\_data\_Raw\_yjh\_11.bin} 为例：自动检测丢弃前 97 帧后处理 6153 帧
+（24.6\,s），自动选中 bin 26（约 190\,cm）。图~\ref{fig:log02-range} 是平均距离像，
+图~\ref{fig:log02-disp} 是 \code{phase} 法得到的 3 个 TX（RX0）的位移波形与 PSD。
+该文件的位移 std 约 10--13\,$\mu$m，0.7--2.0\,Hz 内可见 0.73--0.98\,Hz 的峰值，心率带 SNR 约 24.5--27.0\,dB；
+同一 TX 内 4 个 RX 的带通相关约 1.00，但三个 TX 之间只有 0.22，说明不同 TX 在同一个 range bin 上
+看到的散射组合并不相同。这一点将在后面的距离--角度波束中专门处理。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{assets/log02_range_profile.png}
+  \caption{示例文件 \file{adc\_data\_Raw\_yjh\_11} 的平均距离像；红色虚线为自动选中的最强 bin 26（约 190\,cm）}
+  \label{fig:log02-range}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{assets/log02_displacement_psd.png}
+  \caption{同一文件的 \code{phase} 法位移（上：整段 24.6\,s，已去线性趋势；下：0--10\,Hz PSD，阴影为 0.7--2.0\,Hz 心率带），仅显示 3 个 TX 的 RX0}
+  \label{fig:log02-disp}
+\end{figure}
+
+\section{本阶段结论}
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{chirp 不要单选}：按 TX 分成 3 组（\code{chirp \% 3}），每组 8 个 chirp 全部用起来。
+  \item \textbf{组内平均是安全的}：\code{phase}（逐 chirp 2\,kHz 解缠再按帧平均）与
+        \code{coherent}（组内复数平均）数值几乎完全一致；默认用 \code{phase}，
+        它在帧内运动更大或存在坏 chirp 时更稳健。
+  \item \textbf{不要跨 TX 混平均}：三组之间存在静态相位差，24 个 chirp 直接平均会扭曲位移波形。
+  \item \textbf{必须跳过开头零填充帧}：约 85\% 文件前 0--122 帧含整段 0，自动丢弃后数据完整。
+  \item \textbf{选门仍是临时方案}：不同文件最强 bin 从 7\,cm 到 350\,cm 都有，且最强反射不一定是手腕；
+        近距 bin 1 的部分文件没有脉搏成分。后续需要距离--角度波束或“心率带能量最大”的选门准则。
+\end{enumerate}
+
+\section{本阶段产出}
+
+\begin{table}[H]
+\centering
+\caption{rebuild 目录与本次实验产出（提交 \code{24f56d9}）}
+\label{tab:log02-files-index}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+文件 / 目录 & 作用 \\
+\midrule
+\file{rebuild/config.py} & 雷达与采集参数（6250 帧、24 chirp、4 RX、256 点、77\,GHz、80\,MHz/$\mu$s、10\,Msps） \\
+\file{rebuild/io\_bin.py} & 校验文件、分块解码 IIQQ 复数、检测开头零填充帧 \\
+\file{rebuild/core.py} & Hann 窗 range FFT、单 bin DFT、选门、chirp 合成、相位$\to$位移、PSD、指标 \\
+\file{rebuild/demo.py} & 单文件 Demo：随机抽 bin $\to$ 出图/CSV/JSON \\
+\file{rebuild/chirp\_study.py} & 多文件 chirp 策略对比实验（select / coherent / phase / all24） \\
+\file{rebuild/README.md} & 用法、结论、数据发现与下一步 \\
+\file{rebuild/outputs/} & 运行结果（$>$gitignore，可重新生成） \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+复现命令（在项目根目录）：
+\begin{verbatim}
+.venv/Scripts/python.exe rebuild/demo.py --seed 0
+.venv/Scripts/python.exe rebuild/chirp_study.py --n 8 --seed 0
+\end{verbatim}
+
+\section{下一步目标}
+
+\begin{itemize}[label=$\square$, leftmargin=2em]
+  \item 用 \file{demo.py} 随机多跑 20--30 个文件（记录种子），统计哪些摆位/距离门能看到清晰心搏，
+        以及最强 bin 与心率带最佳 bin 是否一致；
+  \item 引入距离--角度（MIMO 虚拟阵列）波束与多通道相干合成，稳定对准手腕，替代“最强 bin”；
+  \item 加 DC / I-Q 椭圆校正，并把形态显示带宽扩展到 0.7--10\,Hz 以保留重搏波等细节；
+  \item 在强运动文件上单独比较 \code{phase} 与 \code{coherent} 的差异，
+        验证逐 chirp 2\,kHz 解缠在相位跳变时的优势；
+  \item 延续本次实验的记录方式：每完成一次实验再由本人提出写入日志，
+        作为一次独立的实验过程记录，便于后续细调与回看。
+\end{itemize}

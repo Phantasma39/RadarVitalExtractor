@@ -112,3 +112,6 @@ rebuild/outputs/
 *.fdb_latexmk
 *.fls
 *.out
+
+# ===== 日志插图（允许入库） =====
+!日志/assets/*.png
