@@ -68,6 +68,12 @@ rebuild/
 1. **校验文件**：期望 614,400,000 B = 6250 帧 × 24 chirp × 4 RX × 256 点 × 8 int16 × 2 B。
 2. **自动丢弃开头零填充帧**：见下面“数据里的坑 ①”。
 3. **Range FFT**：每个 chirp 加 Hann 窗，256 点 FFT，取正距离半边 bin 0..127（ΔR ≈ 7.32 cm/bin）。
+   > 分辨率核对：在 `SLOPE=80 MHz/µs`、`FS_ADC=10 Msps`、`N=256` 下，有效带宽
+   > `B = SLOPE × N / FS_ADC = 2.048 GHz`，`ΔR = c/(2B) = 7.32 cm`；它同时也是 256 点 FFT 的 bin 间距。
+   > 注意 `N=256 / 24 chirp / 6250 帧` 由 bin 文件大小直接固定，但 `SLOPE` 与 `FS_ADC` 来自原 GUI 预设/代码，
+   > 不是从数据本身推出来的；若 mmWave Studio 的 SensorConfig/Profile 与这两个值不同，请修改 `config.py` 后重算
+   > （例：100 MHz/µs → 5.86 cm；512 点 @80 MHz/µs → 3.66 cm；IWR1843 4 GHz 满带宽下限为 3.75 cm）。
+   > 旧流程 1024 点 FFT 时的 1.83 cm 只是补零插值网格，不是物理分辨率。
 4. **选目标距离门**：前 600 帧平均距离像中，跳过 bin 0（DC/泄漏），取功率最大的 bin；也可 `--bin` 手动指定。
 5. **chirp 合成**：按 `c % 3` 分成 3 个 TX 组，每组 8 个 chirp：
    - `phase`（默认）：把 8 个 chirp 拼成 2 kHz 慢时间序列逐 chirp 解缠 → 转位移 → 按帧平均；

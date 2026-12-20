@@ -23,6 +23,8 @@ Q_IDX = (2, 3, 6, 7)
 # -------------------- 射频参数 --------------------
 FC = 77e9                  # 载频 77 GHz
 LAMBDA = 3e8 / FC          # 波长 ≈ 3.896 mm
+# 注意：SLOPE 与 FS_ADC 来自原 GUI 预设/代码，需与 mmWave Studio 的 Profile 配置核对；
+# 它们不改变文件大小（N=256、24 chirp、6250 帧由文件字节数固定），但会线性缩放距离轴与距离分辨率。
 SLOPE = 80e12              # 调频斜率 80 MHz/us
 FS_ADC = 10e6              # ADC 采样率 10 Msps
 C = 3e8
