@@ -1,0 +1,58 @@
+% =====================================================================
+%  雷达脉搏波项目日志
+%  编译（必须 XeLaTeX，含中文）：
+%      latexmk -xelatex main.tex
+%  每次新增日志：
+%      1. 在 chapters/ 下新建 logXX-YYYY-MM-DD.tex
+%      2. 在本文件末尾按顺序加一行 \input{chapters/logXX-YYYY-MM-DD}
+% =====================================================================
+\documentclass[lang=cn,newtx,10pt,scheme=chinese]{elegantbook}
+
+\title{雷达脉搏波项目日志}
+\subtitle{问题、改进与阶段目标}
+\author{Phantasma39}
+\institute{北京理工大学\\ 毫米波雷达测量大创项目}
+\date{2026年12月20日}
+\version{0.1}
+\bioinfo{项目}{TI IWR1843 毫米波雷达腕部脉搏波}
+
+\extrainfo{本日志用于记录每次改进：现状、问题证据、改进方法与下一步目标。}
+
+\cover{assets/cover.jpg}
+
+\setcounter{tocdepth}{2}
+\setcounter{secnumdepth}{3}
+
+% 封面配色带（与项目文档一致的青蓝色）
+\definecolor{customcolor}{RGB}{57,197,187}
+\colorlet{coverlinecolor}{customcolor}
+
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb}
+\usepackage{enumitem}
+\usepackage{float}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\file}[1]{\texttt{\small #1}}
+\newcommand{\keypoint}[1]{\textcolor{red!80!black}{\textbf{#1}}}
+\newcommand{\status}[1]{\textcolor{orange!80!black}{\textbf{#1}}}
+
+\begin{document}
+
+\maketitle
+\frontmatter
+
+\tableofcontents
+
+\mainmatter
+
+% ===================== 日志章节（按时间顺序追加） =====================
+\input{chapters/log01-2026-12-20}
+
+% 下一次日志在此行后追加：
+% \input{chapters/log02-YYYY-MM-DD}
+
+\end{document}

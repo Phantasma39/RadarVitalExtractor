@@ -91,3 +91,11 @@ ElegantBook-4.7/
 
 # ===== pip cache =====
 pip-wheel-metadata/
+
+# ===== WorkBuddy 本地记忆目录，不入库 =====
+.workbuddy/
+
+# ===== 例外：项目日志与论文需要入库（覆盖上面的 *.jpg / *.pdf 忽略规则）=====
+!日志/assets/cover.jpg
+!日志/main.pdf
+!docs/论文.pdf

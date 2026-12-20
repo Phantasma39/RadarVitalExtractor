@@ -1,0 +1,404 @@
+% =====================================================================
+%  日志 01 —— 2026-12-20
+%  项目现状、问题梳理与重启评审
+% =====================================================================
+\chapter{日志 01（2026-12-20）：项目现状、问题梳理与重启评审}
+
+\section{本阶段结论}
+
+项目已经具备可运行的完整链路：原始 ADC 解码、Range FFT、目标 bin 选择、DC 圆拟合、
+相位解缠与微位移、带通滤波、通道质量判断、图形界面、批量处理与打包。论文也已完成
+15 名受试者的 LOSO 实验与消融。
+
+但当前“脉搏波看不清”的主要瓶颈并不是算法复杂度，而是四类基础问题叠加：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{空间与目标选择不严谨}：12 个虚拟通道没有稳定测到同一个目标；每通道按
+        总功率最大选 range bin，选到的可能是静态杂波、身体或其它反射体。
+  \item \textbf{相位链路不严谨}：先把 8 个 chirp 复数平均，再在 250\,Hz 下解缠；
+        DC 消除依赖短弧圆拟合（病态），未处理 I/Q 不平衡，拟合失败时又直接跳过 DC 消除。
+  \item \textbf{质量评估与“脉搏清晰度”脱节}：随机森林中 \code{std}、\code{rms} 在
+        z-score 后近似常数；现有输出中高概率通道并没有更高的心率带能量。
+  \item \textbf{缺少客观参考与受控采集}：没有同步接触式脉搏参考；袖带若与雷达同步测
+        同侧手臂，会压迫/改变动脉脉搏；单次读数、25\,s、健康年轻人群使标签和评估不稳定。
+\end{enumerate}
+
+因此重启顺序应为：\textbf{先坐实“测到的是手腕脉搏”并建立量化验证 → 重做空间与相位处理
+→ 重建客观质量评估 → 最后再回到血压建模。}
+
+\section{当前进度}
+
+\subsection{数据采集与雷达参数}
+
+\begin{table}[H]
+\centering
+\caption{当前采集与雷达参数（以代码默认值为准）}
+\label{tab:params}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+项目 & 当前值 \\
+\midrule
+雷达平台 & TI IWR1843，77\,GHz FMCW \\
+天线配置 & 3 TX $\times$ 4 RX，共 12 个虚拟通道 \\
+ADC 模式 & Complex（复数），原始 int16 排布按 IIQQ 解码 \\
+采样点数 & 256 \\
+每帧 chirp 数 & 24（3 TX，每 TX 8 个 chirp） \\
+调频斜率 & $80\times10^{12}$\,Hz/s \\
+ADC 采样率 & $1\times10^{7}$\,Hz \\
+帧率 / 帧周期 & 250\,Hz（4\,ms） \\
+单次帧数 / 时长 & 6250 帧（25\,s） \\
+扫频带宽 & $B=\text{slope}\times N_{\text{adc}}/f_s\approx 2.048$\,GHz \\
+距离分辨率 & $\Delta R=c/(2B)\approx 7.3$\,cm \\
+论文采集 & 雷达距手腕约 15\,cm；16 名受试者 300 例，筛后 15 人 220 例有效 \\
+参考设备 & 电子血压计同步测 SBP / DBP（每段 25\,s 配一次袖带读数） \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{已实现的处理链路}
+
+现有主流程（\file{src/radar\_project/} 与 \file{gui.py} 各有一套实现）：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \code{read\_and\_decode}：读取 DCA1000 原始 int16，按 IIQQ 还原 4 路 RX 复数，
+        按帧/chirp/采样 reshape，并按 TDM 组合为 12 个虚拟通道。
+  \item \code{range\_fft}：对采样维做 FFT，保留正频率半谱；默认 256 点补零到 512 或 1024。
+  \item 目标选择：每通道在距离谱上取平均功率最大的 bin。
+  \item \code{fit\_circle\_ransac\_iq}：对目标 bin 的复数慢时间序列拟合圆心，减去 DC。
+  \item \code{compute\_displacement}：取相位、解缠、换算位移、线性去趋势、Butterworth 带通。
+  \item \code{judge\_channel}：随机森林输出通道“好数据概率”，用于标记与择优。
+  \item 输出与工程化：CSV、SVG 图、Tkinter 图形界面、多进程批处理、断点续处理、
+        PyInstaller 打包。
+\end{enumerate}
+
+\subsection{论文与实验进度}
+
+已形成论文《Contactless Blood Pressure Estimation Based on FMCW Radar: Dual-Scale Pulse
+Modeling and Decoupled Learning》，主要模块与结果：
+
+\begin{itemize}[leftmargin=2em]
+  \item Range FFT 辅助的 IQ 圆拟合 DC 校正；
+  \item 两阶段单周期脉搏筛选 + 评分式筛选；
+  \item 连续雷达时序与标准化单周期模板的双尺度特征，SBP / DBP 解耦预测头；
+  \item 15 名受试者 LOSO：SBP ME $-0.8$、STD $8.43$\,mmHg、$R=0.8374$；
+        DBP ME $-0.95$、STD $7.92$\,mmHg、$R=0.5026$。
+\end{itemize}
+
+需要注意：SBP 的 STD 8.43\,mmHg 略高于 AAMI 常用的 8\,mmHg 限值；DBP 的 $R$ 仅 0.50，
+且预测范围明显窄于真实范围（SBP 89--130 对 82--139；DBP 57--81 对 52--96），
+存在向均值回归/范围压缩。上游波形质量未过关前，不宜把血压结果当作信号处理良好的证据。
+
+\section{发现的问题}
+
+\subsection{问题 1（P0）：12 个虚拟通道没有测同一个目标}
+
+\textbf{现象：}代码允许每通道各自用 \code{argmax} 选距离 bin；实测不同 TX 组选到不同距离，
+且组间波形不相关。
+
+\textbf{证据：}对 \file{data/TEST.bin} 前 500 帧、\code{fft\_len=512} 复现当前流程：
+
+\begin{table}[H]
+\centering
+\caption{12 个虚拟通道的目标选择与相关性（TEST.bin 前 500 帧）}
+\label{tab:channels}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{lccccc}
+\toprule
+通道组 & 选中 bin & 距离 & 平均幅度 & 位移峰峰值 & 组内 RX 相关 \\
+\midrule
+ch0--ch3（TX0 组） & 12 & 43.9\,cm & 约 113 & 约 37\,$\mu$m & 0.995 \\
+ch4--ch7（TX1 组） & 30 & 109.8\,cm & 约 64 & 约 131\,$\mu$m & 0.998 \\
+ch8--ch11（TX2 组） & 30 & 109.8\,cm & 约 72 & 约 99\,$\mu$m & 0.999 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+组间位移相关系数分别为 $-0.25$、$-0.29$、$-0.10$。此外，如果把 chirp 0--7 视为 TX0、
+8--15 视为 TX1、16--23 视为 TX2（“8 个一组”而不是当前的 \code{tx::3}），
+前两组 TX 会共同选到 bin 12，且位移相关性从负值变为 0.77。
+这强烈提示当前 \code{build\_virtual\_channels} 的 chirp$\to$TX 映射假设需要对照
+mmWave Studio 实际配置核实。
+
+论文写雷达距手腕 15\,cm（512 点 FFT 下约 bin 4），而当前功率最大峰落在 44\,cm 和
+110\,cm。即使 TEST.bin 不是论文正式数据，也说明“按总功率最大选 bin”选到的是场景里最强
+反射体，不一定是手腕动脉。同时，同一 TX 组内 4 个 RX 几乎完全相关，说明“12 通道择优”
+实际上只有约 3 个独立空间组，统计意义有限。
+
+\textbf{影响：}所谓 12 通道并不是同一脉搏的 12 次测量；跨组不一致会把不同目标/不同运动
+混在一起，质量评分与后续建模都建立在错误目标上。
+
+\textbf{改进方向：}
+\begin{itemize}[leftmargin=2em]
+  \item 导出并核对 \code{profileCfg} / \code{chirpCfg} / \code{frameCfg} / \code{channelCfg}；
+        把 chirp$\to$TX 映射改为配置项，用单 TX 或角反射器实验确认。
+  \item 取消“每通道各自选最强峰”；固定公共距离-角度单元，或先用虚拟阵列做波束形成再选目标。
+  \item 用跨通道相干性作为目标是否正确的判据：同一目标应相干，噪声不相干。
+  \item 同 TX 组 4 个 RX 不再当作独立样本，改为相干合并或按 SNR 加权。
+\end{itemize}
+
+\subsection{问题 2（P0）：距离分辨率约 7.3 cm，1.83 cm/bin 只是补零网格}
+
+\textbf{证据：}
+\begin{equation}
+  B=\frac{\text{slope}\cdot N_{\text{adc}}}{f_s}
+   =\frac{80\times10^{12}\times256}{1\times10^{7}}
+   \approx 2.048\ \text{GHz},
+  \qquad
+  \Delta R=\frac{c}{2B}\approx 7.3\ \text{cm}.
+\end{equation}
+GUI 默认 \code{fft\_len=1024} 时，bin 间距
+\begin{equation}
+  \Delta r_{\text{bin}}=\frac{c f_s}{2\cdot\text{slope}\cdot\text{fft\_len}}
+  \approx 1.83\ \text{cm/bin},
+\end{equation}
+但这是 256 点补零 4 倍后的\textbf{插值网格}，不是物理分辨率。一个分辨单元内混合了手腕、
+皮肤、肌腱、骨骼、海绵垫及后方身体，不是单一主导散射体。默认 \code{range\_fft} 还不加窗，
+强静态杂波的旁瓣会泄漏到邻近 bin。
+
+相位灵敏度同样需要量化：77\,GHz 对应 $\lambda\approx 3.9$\,mm，
+\begin{equation}
+  \Delta d=\frac{\lambda}{4\pi}\Delta\varphi\approx 0.31\ \text{mm/rad},
+\end{equation}
+即 10\,$\mu$m 位移仅对应约 1.8$^\circ$，50\,$\mu$m 约 9.2$^\circ$，100\,$\mu$m 约 18.5$^\circ$。
+真实脉搏在 IQ 平面上可能只张开一个很小的弧，这直接导致问题 4 中圆拟合的病态性。
+
+\textbf{影响：}单 bin 相位不等于皮肤表面位移；多散射体叠加使 IQ 轨迹偏离理想圆/椭圆，
+DC 估计和相位解缠都被系统性污染。
+
+\textbf{改进方向：}
+\begin{itemize}[leftmargin=2em]
+  \item 论文与汇报中明确区分“bin 间距”和“距离分辨率”，不要用 1.83\,cm/bin 暗示分辨率。
+  \item 在 IWR1843 约束内提升带宽（如 512 采样 @ 10\,Msps 或 256 采样 @ 5\,Msps，
+        $B\approx4$\,GHz，$\Delta R\approx3.7$\,cm），并权衡帧时间与数据量。
+  \item Range FFT 加 Hann/Kaiser 窗抑制远距离强杂波旁瓣。
+  \item 利用 3TX$\times$4RX 虚拟阵列做距离-角度波束形成，把波束对准手腕/桡动脉。
+  \item 用线性位移台/压电片标定 10--200\,$\mu$m 位移的线性度、噪声底与重复性。
+\end{itemize}
+
+\subsection{问题 3（P0）：先复数平均 chirp 再 250 Hz 解缠}
+
+\textbf{现象：}\code{final\_signal} 先把同帧 8 个 chirp 的复数直接平均，再在 250\,Hz 帧率下
+\code{np.unwrap(np.angle(...))}。
+
+\textbf{证据与影响：}
+\begin{itemize}[leftmargin=2em]
+  \item 每虚拟通道每帧有 8 个 chirp（2\,kHz 慢时间采样），当前流程丢弃了这部分信息。
+  \item 250\,Hz 下相位解缠的模糊门限为 $\lambda/4\approx0.975$\,mm/帧；手部轻微抖动、
+        肌腱滑动、震颤都可能超过，解缠错一次会产生台阶或漂移。
+  \item 帧内直接复数平均在低 SNR 或帧内有微小运动时可能产生相位抵消/幅度偏置；
+        代码虽提供 \code{combine="phase"}，默认仍是 \code{complex}。
+\end{itemize}
+
+\textbf{改进方向：}
+\begin{itemize}[leftmargin=2em]
+  \item 每个 chirp 的 range FFT 目标单元单独取相位，在 2\,kHz 上解缠，再低通/抽取到
+        250--500\,Hz；解缠门限速度提高约 8 倍（约 1.95\,m/s），并获得约 9\,dB 相干积累增益。
+  \item 合并方式改为幅度加权圆均值/相位对齐后的平均，避免未对齐复数抵消。
+  \item 解缠后加入质量检查：相邻相位差接近 $\pm\pi$、二阶差分异常等，标记坏段而不是盲目解缠。
+  \item 位移换算公式保留 $\Delta d=\lambda\Delta\varphi/(4\pi)$，但 \code{fc} 用实际中心频率；
+        初始相位不要只依赖第一帧，改用稳健基线。
+\end{itemize}
+
+\subsection{问题 4（P0）：DC 圆拟合病态，且与论文描述不一致}
+
+\textbf{现象与证据：}
+\begin{itemize}[leftmargin=2em]
+  \item 论文写 RANSAC 圆拟合；代码 \code{fit\_circle\_ransac\_iq} 实际是 Taubin 拟合 +
+        按残差剔除一次 + “LM 精修”，\code{n\_iter} 等参数基本未使用，没有随机采样。
+  \item \code{\_refine\_lm} 每步无条件接受新参数，没有代价函数比较与阻尼调整，
+        不是真正的 Levenberg--Marquardt。
+  \item 拟合前未对 I/Q 归一化，幅度可达 $10^3$--$10^5$，代数圆拟合条件数可能很差。
+  \item 生理位移只造成几度到十几度的短弧；从短弧估圆心是几何病态问题。代码用
+        \code{min\_arc\_span=15}$^\circ$ 做门槛，可能拒绝真实小弧、或被慢漂移/噪声撑大弧长
+        后误接收。拟合失败时直接跳过 DC 消除，残余 DC 会继续扭曲相位。
+  \item 没有 I/Q 不平衡校正：复数 ADC 的增益/相位不平衡会把圆变成椭圆，圆拟合会有偏。
+\end{itemize}
+
+\textbf{影响：}圆心误差会直接转成与幅度相关的相位误差；“跳过 DC 消除”不是解决方案，
+只是把问题推迟到波形上。
+
+\textbf{改进方向：}
+\begin{itemize}[leftmargin=2em]
+  \item 先做椭圆拟合/IQ 不平衡校正，再估残余 DC；或联合估计
+        $(I_0,Q_0)$、增益不平衡、相位不平衡。
+  \item 不再全段只估一次：用 2--5\,s 分块/滑窗跟踪圆心，处理 LO 泄漏与温漂；
+        短弧用先验/正则化约束，而不是硬阈值跳过。
+  \item 拟合前归一化 I/Q；使用数值稳定的几何拟合与真正的 LM（带代价检验、步长控制）；
+        输出圆心协方差作为质量指标。
+  \item 用角反射器/静止金属片 + 位移台验证：静止时位移噪声应为微米级且无慢漂移。
+\end{itemize}
+
+\subsection{问题 5（P0/P1）：0.5--5 Hz 带通切掉形态细节，滤波实现也不统一}
+
+\textbf{证据与影响：}
+\begin{itemize}[leftmargin=2em]
+  \item 静息心率 60--100\,bpm 对应基频约 1.0--1.67\,Hz；0.5--5\,Hz 只能保留基频和
+        2--3 次谐波，重搏波/降中峡通常需要约 5--15\,Hz 的带宽，会被平滑掉。
+  \item 默认值不统一：\file{main.py} 用 0.5--5\,Hz；\code{compute\_displacement} 默认
+        0.1--2.0\,Hz；GUI 有多种预设；论文写 0.5--5\,Hz。
+  \item \file{displacement\_processing.py} 用 \code{butter(..., output='ba')} + \code{filtfilt}；
+        0.1\,Hz 截止在 250\,Hz 采样下归一化频率约 0.0008，数值条件差，应改用 SOS。
+  \item GUI 的 \code{\_bandpass} 先抽取到约 8 倍上限频率再滤，之后又用 FFT \code{resample}
+        插回原长度，周期性假设与边界效应可能引入额外振铃。
+  \item 线性 \code{detrend} 无法去呼吸/热漂移等非线性基线；若呼吸落在 0.6--0.8\,Hz，
+        与心率带相邻甚至重叠，单靠带通无法分离。
+\end{itemize}
+
+\textbf{改进方向：}
+\begin{itemize}[leftmargin=2em]
+  \item 形态分析用 0.5--12\,Hz 或 0.5--15\,Hz（保证基频 + 至少 4--6 次谐波），
+        并在论文中写明滤波器类型、阶数、相位特性、边缘处理。
+  \item 统一用零相位 SOS 滤波（\code{sosfiltfilt}）；避免“抽取后再插回原长度”的分析链路。
+  \item 基线去除改为 0.5\,Hz 高通 + 必要时的稳健样条/多项式；检查滤波前后波形与边缘。
+  \item 若呼吸与心率带重叠，用距离-角度波束、参考传感器或自适应对消，而不是硬切带通。
+\end{itemize}
+
+\subsection{问题 6（P0）：通道质量模型没有选到脉搏波}
+
+\textbf{现象与证据：}
+\begin{itemize}[leftmargin=2em]
+  \item \file{Judge.py} 先 z-score，再取 \code{peak\_freq, energy\_ratio, std, rms,
+        peak2peak, sharpness}；标准化后 \code{std}、\code{rms} 近似常数 1，却仍占特征重要性
+        约 5\% 与 7\%，模型可能在利用浮点尾差。
+  \item 模型最重要特征是 \code{peak\_freq}（约 0.35）与 \code{peak2peak}（约 0.29）；
+        它们受慢漂移/呼吸/尖峰影响大，不等价于“脉搏清晰”。
+  \item \file{Select.py} 用随机 \code{train\_test\_split} / \code{cv=5}，同一受试者的窗口
+        可能同时进训练和测试；\code{Data\_good}/\code{Data\_bad} 标签来源不可追溯；
+        \code{predict\_proba} 未校准，写进文件名的 \code{prob} 容易误读。
+\end{itemize}
+
+对现有 78 个输出 CSV（5 个输出目录）的统计：
+
+\begin{table}[H]
+\centering
+\caption{现有输出 CSV 的频谱与质量分统计（78 个文件）}
+\label{tab:csvstats}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+指标 & 结果 \\
+\midrule
+主导频率中位数 & 0.73\,Hz（75\% 的样本 $\leq 0.73$\,Hz，集中在 0.61--0.85\,Hz） \\
+0.9--2.0\,Hz 心率带能量占比中位数 & 0.31（按 0.4--5\,Hz 总能量计） \\
+\code{prob} 与心率带能量占比相关系数 & 0.187 \\
+\code{prob} 与位移峰峰值相关系数 & $-0.149$ \\
+高概率组（0.7--1.0）心率带占比中位数 & 0.31 \\
+低概率组（$<0.4$）心率带占比中位数 & 0.29 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+抽查高概率文件（如 \code{prob\_85}、\code{prob\_84}）的 PSD，0.55--0.92\,Hz、约 1.1\,Hz、
+约 1.47\,Hz 等多个峰并存，没有干净的基频+谐波结构；按 25\,s 记录，若受试者不是运动员/
+心动过缓，0.61--0.85\,Hz 更像呼吸/慢运动而不是静息心率。
+
+\textbf{说明：}这些输出目录可能混有测试文件与不同受试者，不能当作论文最终数据的严格统计；
+但足以说明\textbf{当前质量分与心率带脉搏能量不对应}，用它“挑最佳通道”可能挑到慢运动主导
+的通道。
+
+\textbf{改进方向：}
+\begin{itemize}[leftmargin=2em]
+  \item 质量指标改为物理/生理可解释量：心率带 SNR、谱峰突出度、基频及 2--4 次谐波能量比、
+        跨通道/波束相干性、周期模板相关性、逐搏形态一致性、与参考 PPG/压电的相关与 HR 误差。
+  \item 若保留随机森林：去掉近常量特征，按受试者 GroupKFold/LOSO 验证，做概率校准，
+        明确标签协议，并用客观指标生成标签。
+  \item 通道选择不要“12 选 1”：同 TX 组相干合并，不同 TX/波束在角度定位后融合，
+        用 SNR/相干性加权。
+\end{itemize}
+
+\subsection{问题 7（P1）：采集与验证方案不足}
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{无同步接触式参考}：没有 PPG/压电/压力传感器，无法区分“算法把波形弄坏”
+        与“受试者本身低幅/运动”，也无法量化 HR 误差、波形相关、相位滞后。
+  \item \textbf{袖带同步干扰}：若袖带与雷达同时测同侧手臂，充气/放气会压迫动脉、
+        改变脉搏幅度与形态；与袖带读数配对的 25\,s 信号可能已被污染。
+  \item \textbf{标签与人群}：每段 25\,s 只配一次袖带读数；15 名健康年轻受试者、220 例有效，
+        血压范围窄，容易回归向均值；SBP STD 8.43\,mmHg 略超 8\,mmHg，DBP $R=0.50$。
+  \item \textbf{几何与固定}：15\,cm、海绵垫不足以抑制手指/手腕转动和前臂运动；天线波束
+        较宽，可能照到整个手腕甚至身体。需固定支架、激光对准桡动脉、记录实际距离。
+  \item \textbf{元数据缺失}：仓库没有 mmWave Studio 的 \code{.cfg/.json} 原始配置；
+        \code{.bin} 不带帧率/带宽/通道配置，代码硬编码 6250 帧、24 chirps、256 采样等，
+        实际参数不一致时会静默错位或只处理一部分数据。
+\end{itemize}
+
+\textbf{改进方向：}同步压电/PPG 参考；雷达采集期间不充气，改为前后或对侧测压（2--3 次取平均）；
+60\,s、多次会话、更多受试者（含高血压/不同年龄）；固定前臂/手腕支架并激光对准；
+每次保存原始 \code{.bin}、完整配置、参考传感器数据与元数据。
+
+\subsection{问题 8（P1）：工程与可复现性}
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{两套管线并存}：\file{main.py} 与 \file{gui.py} 各自实现一套流程，默认
+        \code{fft\_len}（512 对 1024）、滤波带（0.1--2 对 0.5--5）、文档（1.83 对 3.66\,cm/bin）
+        不一致；论文描述（RANSAC）与代码（Taubin）也不一致。
+  \item \textbf{内存与速度}：\code{range\_fft} 对 $(12,6250,8,256)$ 输出 \code{complex128}，
+        单数组约 2.4\,GB，加 \code{virtual}、原始解码与拷贝，峰值可达 4--5\,GB；并行时成倍上升。
+        建议按帧分块流式处理，使用 \code{scipy.fft} 保持 \code{complex64}，只保留目标/候选单元。
+  \item \textbf{测试缺失}：没有单元测试验证解码排布、chirp 映射、距离换算、相位解缠、
+        滤波边界；建议至少加合成位移、角反射器、单 TX、已知椭圆/圆心等回归测试。
+\end{itemize}
+
+\section{改进路线与验收目标}
+
+\begin{table}[H]
+\centering
+\caption{重启路线（状态：$\square$ 未开始 / $\triangle$ 进行中 / $\checkmark$ 完成）}
+\label{tab:roadmap}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{c l X c}
+\toprule
+阶段 & 目标 & 主要工作与验收指标 & 状态 \\
+\midrule
+0 & 测量可验证 & 核对配置与 chirp$\to$TX 映射；角反射器/位移台标定 10--200\,$\mu$m 线性度、
+噪声底、重复性；静止时 0.5--12\,Hz 位移噪声 RMS 目标 $\leq 5$--10\,$\mu$m；比例误差 $<5$\% & $\square$ \\
+1 & 重做核心链路 & 椭圆/IQ 校正 $\to$ 加窗 Range FFT $\to$ 距离-角度波束 $\to$ 逐 chirp 2\,kHz 解缠
+$\to$ 分块 DC $\to$ 0.5--12\,Hz SOS 滤波；与参考脉搏单周期相关 $r>0.8$，HR 误差 $<2$\,bpm & $\square$ \\
+2 & 客观质量评估 & 心率带 SNR、谐波性、跨通道相干、模板相关；按受试者分组验证并校准概率 & $\square$ \\
+3 & 回到血压建模 & 对侧/前后测压、多次读数、更多受试者（含高血压）、多次会话；LOSO + Bland--Altman & $\square$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+说明：验收阈值是建议起点，阶段 0 实测噪声底/线性度后再按实际硬件能力调整并写入日志。
+
+\section{下一步目标}
+
+\begin{itemize}[label=$\square$, leftmargin=2em]
+  \item 从 mmWave Studio 导出当前采集配置，核对 chirp$\to$TX 顺序、帧率、带宽、TX/RX 使能；
+        把映射做成配置项并加校验。
+  \item 用角反射器/位移台做一次台架标定：距离峰位、10--200\,$\mu$m 位移比例、噪声底。
+  \item 搭建同步接触式参考采集（压电/PPG + 时间戳），先做 5--10 人、60\,s 小样本对比。
+  \item 实现“逐 chirp 2\,kHz 解缠 + 0.5--12\,Hz SOS 滤波”的原型，与现有 250\,Hz 流程做 A/B 对比。
+  \item 重训或替换 \file{Judge.py} 质量模型，改用客观指标并在报告中给出与参考波形的相关性。
+\end{itemize}
+
+\section{关键文件索引}
+
+\begin{table}[H]
+\centering
+\caption{核心文件与当前状态}
+\label{tab:files}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+文件 & 作用 & 状态 / 待办 \\
+\midrule
+\file{src/radar\_project/utils.py} & 原始 bin 解码、reshape、虚拟通道 & 需核对 chirp$\to$TX 映射 \\
+\file{src/radar\_project/range\_fft.py} & Range FFT、目标 bin 取复数 & 需加窗、改为分块流式 \\
+\file{src/radar\_project/DC\_Eliminate.py} & 圆拟合 DC 估计 & 需改椭圆/分块/真正 LM，与论文对齐 \\
+\file{src/radar\_project/displacement\_processing.py} & 相位$\to$位移、滤波、保存 & 需改逐 chirp 解缠、SOS 滤波、统一默认值 \\
+\file{src/radar\_project/Judge.py} & 随机森林通道质量 & 特征与验证协议需重做 \\
+\file{src/radar\_project/Select.py} & 质量模型训练脚本 & 需按受试者分组、校准、追溯标签 \\
+\file{src/radar\_project/gui.py} & 界面、批处理、可视化 & 与 main.py 统一到同一管线 \\
+\file{src/radar\_project/main.py} & 命令行单文件入口 & 参数硬编码，待配置化 \\
+\file{docs/项目重启评审与建议.md} & 详细评审报告 & 本日志的展开版，供查阅证据与清单 \\
+\bottomrule
+\end{tabularx}
+\end{table}
