@@ -13,7 +13,7 @@ from radar_project.range_fft import range_fft, final_signal
 from radar_project.displacement_processing import compute_displacement
 
 
-def draw_process(file_path, output_root="output", fft_len=1024):
+def draw_process(file_path, output_root="output", fft_len=None):
     """
     读取 bin 文件，执行完整处理流程并保存 SVG 图表。
     """
@@ -32,8 +32,8 @@ def draw_process(file_path, output_root="output", fft_len=1024):
         adc_data,
         axis=-1,
         fft_len=fft_len,
-        window_type="hann",
-        remove_dc=True,
+        window_type=None,
+        remove_dc=False,
         keep_positive=True,
         output="complex"
     )
@@ -43,7 +43,7 @@ def draw_process(file_path, output_root="output", fft_len=1024):
     target_bins = np.argmax(power, axis=1)
 
     for i in range(len(target_bins)):
-        frequency = target_bins[i] * (sample_rate / fft_len)
+        frequency = target_bins[i] * (sample_rate / (2 * range_data.shape[-1]))
         R = (frequency * 3e8) / (2 * frequency_slope)
         print(f"通道{i} 选取频率为 {frequency:.1f}Hz, 对应距离 {R:.2f}m")
 
@@ -82,7 +82,7 @@ def main():
         sys.exit(1)
 
     output_root = sys.argv[2] if len(sys.argv) >= 3 else "output"
-    fft_len = int(sys.argv[3]) if len(sys.argv) >= 4 else 1024
+    fft_len = int(sys.argv[3]) if len(sys.argv) >= 4 else None
     draw_process(file_path, output_root=output_root, fft_len=fft_len)
 
 

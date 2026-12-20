@@ -60,7 +60,7 @@ def main(argv):
     process_single_bin(
         str(file_path),
         output_root=output_root,
-        fft_len=1024,
+        fft_len=256,
         do_dc_eliminate=True,
         lowcut=lowcut,
         highcut=highcut,

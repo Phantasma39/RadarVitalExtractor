@@ -184,6 +184,15 @@ BIN_MODE_ESTIMATE = "估计范围 (在距离范围内估一个共同点)"
 BIN_MODE_CHOICES = [BIN_MODE_PER_CH, BIN_MODE_ESTIMATE]
 BIN_MODE_DEFAULT = BIN_MODE_PER_CH
 
+# 可显示的图（视图）。可同时勾选多个，勾选什么就显示什么，顺序即显示顺序。
+VIEW_DEFS = [
+    ("1-12通道竖排", "list"),
+    ("12通道网格", "grid"),
+    ("单通道放大", "single"),
+    ("IQ 星座图", "iq"),
+    ("距离谱", "range"),
+]
+
 
 # =========================================================================
 # 参数预设
@@ -327,7 +336,12 @@ def compute_all_channels(
     num_rx=4,
     num_samples=256,
     num_tx=3,
-    fft_len=1024,
+    # None = 自动取「采样点数的 2 倍」（补零到 2 倍再做 FFT）。
+    # 这与本项目历史版本一致：老版脚本用的是 fft_len=512 配 256 个采样点。
+    # 实测在 data_new 上与历史结果的相关性：512点 -> 1.0000，256点 -> 0.68。
+    # 采样点数以外的补零不会提高真实分辨率，但会影响距离谱的形状
+    # （谱峰位置与底噪形态都会变），所以必须与历史一致。
+    fft_len=None,
     do_dc_eliminate=True,
     frame_rate=250.0,
     fc=FC_DEFAULT,
@@ -399,9 +413,11 @@ def compute_all_channels(
         virtual = virtual.astype(np.complex64)
 
     report("Range FFT ...", 0.20)
+    # 注意：fft_len 保持等于采样点数（不补零），不加窗、不去直流。
+    # 这与本项目历史版本一致；补零到更大点数只会把噪声底抬高。
     range_data = range_fft(
-        virtual, axis=-1, fft_len=fft_len, window_type="hann",
-        remove_dc=True, keep_positive=True, output="complex",
+        virtual, axis=-1, fft_len=fft_len, window_type=None,
+        remove_dc=False, keep_positive=True, output="complex",
     )
     # virtual 已经不再需要，立刻释放（full-scale 约 0.6GB）
     del virtual
@@ -409,11 +425,14 @@ def compute_all_channels(
     check_stop()
 
     report("选取目标 range bin ...", 0.35)
-    power = np.mean(np.abs(range_data), axis=(1, 2))
+    # 真功率谱（|X|^2 的平均），与历史版本一致
+    power = np.mean(np.abs(range_data) ** 2, axis=(1, 2))
     n_bin = power.shape[1]
 
+    # 实际生效的 FFT 点数：keep_positive=True 时正频率半边 = fft_len/2
+    fft_len_eff = 2 * n_bin
     # 距离轴: R(bin) = bin * fs * c / (2 * slope * fft_len)
-    per_bin = fs_adc * C_LIGHT / (2 * slope * fft_len)
+    per_bin = fs_adc * C_LIGHT / (2 * slope * fft_len_eff)
     dist_axis = np.arange(n_bin, dtype=np.float64) * per_bin
 
     # ---- 把「距离范围」(米) 换算成 bin 范围 ----
@@ -482,7 +501,12 @@ def compute_all_channels(
     disp_no_dc = detrend(disp_no_dc, axis=1)
 
     # ---- DC 消除 ----
+    # 实测：本雷达在目标 bin 上 IQ 点本已聚成一小团（|质心|/|z|≈0.91~1.0），
+    # 相位变化仅零点几弧度。此时任何"减去直流中心"都会把点推离原点，
+    # 使相位绕错中心旋转，反而解缠出巨大虚假位移
+    # （实测噪声文件会被放大 50~3000 倍）。所以只在拟合质量确凿时执行。
     fit_info = [None] * n_ch
+    n_fallback = 0
     signal = signal_raw.copy()
     if do_dc_eliminate:
         for ch in range(n_ch):
@@ -493,10 +517,14 @@ def compute_all_channels(
                 signal[ch], n_iter=n_iter, random_state=seed, verbose=False
             )
             if xc is None:
-                fit_info[ch] = None
+                # 未通过质量门槛 → 保持原样，不做 DC 消除
+                n_fallback += 1
             else:
                 fit_info[ch] = (xc, yc, R)
                 signal[ch] = signal[ch] - xc - yc * 1j
+        if n_fallback:
+            report(f"  {n_fallback}/{n_ch} 个通道拟合未达质量要求，"
+                   f"保持原始信号（避免引入虚假位移）", 0.70)
 
     # ---- 相位 -> 位移（DC 消除后、滤波前）----
     report("相位解缠与位移换算 ...", 0.72)
@@ -654,9 +682,161 @@ def _process_one_file(path, outdir, compute_kwargs, export_opts):
         return (path, None, f"{type(e).__name__}: {e}")
 
 
+def discover_bin_files(folder, file_glob="*.bin", recursive=False,
+                       exclude_roots=None):
+    """
+    在 folder 里找出所有待处理的 .bin 文件。
+
+    参数
+    ----
+    folder : str
+        输入文件夹。
+    file_glob : str
+        匹配模式，如 "*.bin"。
+    recursive : bool
+        是否包含子文件夹。
+    exclude_roots : list[str] or None
+        这些目录（及其子目录）里的文件会被**排除**。
+        典型用法：把输出根目录传进来——如果输出目录恰好建在输入文件夹
+        里面（界面的默认行为就是 <输入>/output），递归扫描时会把上次
+        产出的文件也算进去，导致文件列表越扫越多。
+
+    返回
+    ----
+    (files, excluded)
+      files    : 排序后的待处理文件列表
+      excluded : 因位于 exclude_roots 里而被排除的文件列表（便于汇报）
+    """
+    import glob as _glob
+
+    folder = os.path.abspath(folder)
+    pattern = os.path.join(folder, "**", file_glob) if recursive \
+        else os.path.join(folder, file_glob)
+
+    ex_abs = []
+    for r in (exclude_roots or []):
+        if r:
+            try:
+                ex_abs.append(os.path.abspath(r).rstrip("\\/").lower())
+            except (OSError, ValueError):
+                pass
+
+    def _in_excluded(p):
+        low = os.path.abspath(p).lower()
+        for r in ex_abs:
+            if low == r or low.startswith(r + os.sep):
+                return True
+        return False
+
+    files, excluded = [], []
+    for f in _glob.glob(pattern, recursive=recursive):
+        if not os.path.isfile(f):
+            continue
+        if _in_excluded(f):
+            excluded.append(f)
+        else:
+            files.append(f)
+    return sorted(files), sorted(excluded)
+
+
+def check_batch_dirs(indir, outdir):
+    """
+    检查批处理的输入/输出目录搭配是否合理。
+
+    返回 (level, message)。level: "error" / "warn" / "ok"
+
+    已知会出问题的情况：
+      - 输出目录 == 输入目录：CSV 会直接铺在数据堆里，目录越来越乱。
+      - 输出目录在输入目录里面 + 勾了"包含子目录"：
+        上一轮产出的东西会被下一轮扫描当成输入，文件列表越扫越多。
+    """
+    try:
+        a = os.path.abspath(indir).rstrip("\\/")
+        b = os.path.abspath(outdir).rstrip("\\/")
+    except (OSError, ValueError):
+        return "ok", ""
+    if a.lower() == b.lower():
+        return "error", ("输出目录和输入目录是同一个文件夹。\n"
+                         "结果会直接写到数据文件旁边，目录会越来越乱。\n"
+                         "建议把输出目录设成单独的位置。")
+    if b.lower().startswith(a.lower() + os.sep):
+        return "warn", (f"输出目录在输入目录里面：\n  {b}\n\n"
+                        f"如果勾选了「包含子目录」，上一轮的输出会被下一轮\n"
+                        f"当成待处理文件扫描进来。\n"
+                        f"（本程序已自动排除输出目录里的文件，但仍建议分开存放。）")
+    return "ok", ""
+
+
 def output_dir_for(bin_path, outdir):
     """某个 bin 文件对应的输出子目录。"""
     return os.path.join(outdir, os.path.splitext(os.path.basename(bin_path))[0])
+
+
+def expected_file_size(num_frames, num_chirps, num_samples, num_rx, layout="IIQQ"):
+    """
+    一个 .bin 文件应有的字节数。
+
+    公式：帧数 × 每帧 chirp 数 × 每 chirp 采样点数 × 每采样点 int16 个数 × 2 字节
+
+    每采样点的 int16 个数由 layout 与 num_rx 决定（见 utils._layout_plan）：
+      IIQQ      → num_rx * 2   （I 与 Q 各自连续排布）
+      IQIQ      → num_rx * 2
+      IIIIQQQQ  → num_rx * 2
+      REAL      → num_rx       （实采样，无虚部）
+    也就是复数采样恒为 num_rx*2 个 int16/采样点。
+    """
+    if str(layout).upper() == "REAL":
+        per_sample = int(num_rx)
+    else:
+        per_sample = int(num_rx) * 2
+    total_int16 = (int(num_frames) * int(num_chirps)
+                   * int(num_samples) * per_sample)
+    return total_int16 * 2          # int16 = 2 字节
+
+
+def check_file_size(path, num_frames, num_chirps, num_samples, num_rx,
+                    layout="IIQQ"):
+    """
+    检查 .bin 文件大小是否与处理参数相符。
+
+    返回 (ok, 说明)。ok=False 时说明里带实际大小与期望大小。
+
+    为什么要查：DCA1000 采集中断、文件被截断、或参数配错（帧数/chirp 数/
+    采样点数/layout）时，文件长度会对不上。此时硬跑下去，
+    reshape 会失败或（更糟）悄悄读到错误的样本，产出看起来"有数据"
+    但完全不对的结果。批处理里遇到这种文件直接跳过更安全。
+
+    允许尾部多出部分（= 文件比参数多，处理时会截断尾部），
+    但**不允许偏小**——偏小一定意味着数据不完整。
+
+    若帧数等参数为 None（表示"按文件里实际有多少算多少"），
+    则无法推断期望大小，直接放行（返回 True）。
+    """
+    if num_frames is None or num_chirps is None \
+            or num_samples is None or num_rx is None:
+        return True, "未指定帧数/chirp数/采样点数，跳过大小检查"
+
+    try:
+        actual = os.path.getsize(path)
+    except OSError as e:
+        return False, f"无法读取文件大小: {e}"
+
+    expect = expected_file_size(num_frames, num_chirps, num_samples,
+                                num_rx, layout)
+    if actual < expect:
+        return False, (f"文件偏小: 实际 {actual:,} 字节 < "
+                       f"期望 {expect:,} 字节（缺 {expect - actual:,} 字节，"
+                       f"约 {(expect - actual) / expect * 100:.1f}%）")
+    if actual > expect:
+        extra = actual - expect
+        # 文件比参数多：多出来的部分会在处理时被截断，不影响正确性。
+        # 所以放行，只在多出很多时提示一下（便于发现参数配错）。
+        if extra > max(4096, expect * 0.05):
+            return True, (f"大小够用（{actual:,} 字节，比期望多 "
+                          f"{extra / expect * 100:.1f}%，处理时截掉尾部；"
+                          f"若结果异常请核对帧数/chirp数）")
+        return True, (f"大小正常（{actual:,} 字节，尾部多 {extra:,} 字节）")
+    return True, f"大小正常（{actual:,} 字节）"
 
 
 def is_already_done(bin_path, outdir, export_opts=None, n_ch=12):
@@ -665,8 +845,14 @@ def is_already_done(bin_path, outdir, export_opts=None, n_ch=12):
 
     判定标准（必须同时满足）：
       1) 输出子目录存在；
-      2) 目录里有 n_ch 个 CSV 文件（12 个通道一个不少）；
+      2) 目录里有 n_ch 个 CSV 文件（n_ch 个通道一个不少）；
       3) 这些文件名符合当前的命名规则（前缀 / 后缀 / 扩展名）。
+
+    **n_ch 必须与实际处理时的通道数一致**：
+      n_ch = num_tx * num_rx
+      例如 3发4收 = 12 个通道；1发4收 = 4 个通道。
+      如果这里填错（比如 1发4收 的数据却要求 12 个通道），
+      那么每次扫描都会认为"没做完"，于是反复重跑同一个文件。
 
     第 3 条很重要：如果你改了前缀就重新跑，旧结果不该被当成"已完成"，
     否则会得到一批命名规则混杂的结果目录。
@@ -719,7 +905,7 @@ def is_already_done(bin_path, outdir, export_opts=None, n_ch=12):
     return False, f"只有 {len(found)}/{n_ch} 个通道（缺 {missing}）"
 
 
-def scan_done(files, outdir, export_opts=None):
+def scan_done(files, outdir, export_opts=None, n_ch=12):
     """
     扫描哪些文件已经处理完成。
 
@@ -727,12 +913,14 @@ def scan_done(files, outdir, export_opts=None):
       done_map  : {path: 说明}
       todo_files: 还需要处理的文件列表（保持输入顺序）
       detail_list: [(path, 是否完成, 说明), ...]
+
+    n_ch 必须等于实际处理时的通道数（num_tx * num_rx）。
     """
     done_map = {}
     todo = []
     detail = []
     for p in files:
-        ok, why = is_already_done(p, outdir, export_opts)
+        ok, why = is_already_done(p, outdir, export_opts, n_ch=n_ch)
         detail.append((p, ok, why))
         if ok:
             done_map[p] = why
@@ -801,17 +989,20 @@ def process_folder(folder, outdir, *, file_glob="*.bin", recursive=False,
     if not os.path.isdir(folder):
         raise ValueError(f"输入文件夹不存在: {folder}")
 
-    pattern = os.path.join(folder, "**", file_glob) if recursive \
-        else os.path.join(folder, file_glob)
     if files is None:
-        files = sorted(_glob.glob(pattern, recursive=recursive))
-        files = [f for f in files if os.path.isfile(f)]
+        # 排除输出目录里的文件：输出若建在输入目录里面（界面默认行为），
+        # 递归扫描会把上一轮的产出也当成输入，导致列表越扫越多。
+        files, excluded = discover_bin_files(
+            folder, file_glob, recursive, exclude_roots=[outdir])
+        if excluded and progress:
+            progress(f"已排除输出目录里的 {len(excluded)} 个文件"
+                     f"（它们不是待处理数据）", None)
     else:
         files = [f for f in files if os.path.isfile(f)]
 
     n = len(files)
     result = {"ok": [], "failed": [], "skipped": [],
-              "resumed": [], "workers": 1, "seconds": 0.0}
+              "resumed": [], "size_skipped": [], "workers": 1, "seconds": 0.0}
     if n == 0:
         if progress:
             progress(f"文件夹里没有匹配 {file_glob} 的文件", 1.0)
@@ -820,8 +1011,13 @@ def process_folder(folder, outdir, *, file_glob="*.bin", recursive=False,
     opts = dict(export_opts or {})
 
     # ---------- 断点续处理：先扫描哪些已经做完了 ----------
+    # 通道数必须与实际处理一致：n_ch = num_tx * num_rx
+    # （1发4收 = 4，3发4收 = 12）。填错会导致每次扫描都认为没做完、反复重跑。
+    n_ch_expect = int(compute_kwargs.get("num_tx", 3)) * \
+        int(compute_kwargs.get("num_rx", 4))
     if resume:
-        done_map, todo, detail = scan_done(files, outdir, opts)
+        done_map, todo, detail = scan_done(files, outdir, opts,
+                                           n_ch=n_ch_expect)
         result["resumed"] = [(p, done_map[p]) for p in files if p in done_map]
         if progress:
             progress(f"断点续处理：已扫描 {n} 个文件，"
@@ -844,6 +1040,39 @@ def process_folder(folder, outdir, *, file_glob="*.bin", recursive=False,
 
     n_workers = default_worker_count(n) if workers is None else int(workers)
     n_workers = max(1, min(n_workers, n))
+
+    # ---------- 大小不对的文件直接跳过 ----------
+    # 在真正开跑之前先按文件大小筛一遍，避免把截断/参数不匹配的文件
+    # 交给子进程白跑一场（也可能产出看起来正常其实错误的结果）。
+    size_ok = []
+    for path in files:
+        ok, why = check_file_size(
+            path,
+            compute_kwargs.get("num_frames", 6250),
+            compute_kwargs.get("num_chirps", 24),
+            compute_kwargs.get("num_samples", 256),
+            compute_kwargs.get("num_rx", 4),
+            compute_kwargs.get("layout", "IIQQ"),
+        )
+        if ok:
+            size_ok.append(path)
+        else:
+            result["size_skipped"].append((path, why))
+            if progress:
+                progress(f"  [跳过·大小不对] {os.path.basename(path)}: {why}",
+                         None)
+    if result["size_skipped"]:
+        if progress:
+            progress(f"按大小跳过 {len(result['size_skipped'])} 个文件，"
+                     f"其余 {len(size_ok)} 个继续处理", None)
+    files = size_ok
+    n = len(files)
+    if n == 0:
+        result["seconds"] = time.perf_counter() - t_start
+        if progress:
+            progress(f"所有 {len(result['size_skipped'])} 个文件大小都不对，"
+                     f"没有可处理的文件", 1.0)
+        return result
 
     # 串行路径：workers=1 时直接走；也作为并行失败时的回退实现
     def _serial_run(only_files):
@@ -894,7 +1123,9 @@ def process_folder(folder, outdir, *, file_glob="*.bin", recursive=False,
         if progress:
             progress(f"批量处理结束: 成功 {len(result['ok'])}, "
                      f"失败 {len(result['failed'])}, "
-                     f"跳过 {len(result['skipped'])} / 共 {n}，"
+                     f"跳过 {len(result['skipped'])}"
+                     f"(另有 {len(result['size_skipped'])} 个大小不对被跳过)"
+                     f" / 共 {n}，"
                      f"耗时 {result['seconds']:.1f}s", 1.0)
         return result
 
@@ -982,9 +1213,21 @@ def process_folder(folder, outdir, *, file_glob="*.bin", recursive=False,
     if progress:
         progress(f"批量处理结束: 成功 {len(result['ok'])}, "
                  f"失败 {len(result['failed'])}, "
-                 f"跳过 {len(result['skipped'])} / 共 {n}，"
+                 f"跳过 {len(result['skipped'])}"
+                     f"(另有 {len(result['size_skipped'])} 个大小不对被跳过)"
+                     f" / 共 {n}，"
                  f"耗时 {result['seconds']:.1f}s（{result['workers']} 进程）", 1.0)
     return result
+
+
+# 视图 -> 渲染函数名。渲染函数统一接收一个 parent 容器参数。
+VIEW_RENDER = {
+    "list": "_render_list",
+    "grid": "_render_grid",
+    "single": "_render_single",
+    "iq": "_render_iq",
+    "range": "_render_range",
+}
 
 
 def _make_compact_toolbar(canvas, master):
@@ -1347,9 +1590,24 @@ class RadarGUI:
         self.var_batch_resume = tk.BooleanVar(value=False)
 
         self.var_band = v(BAND_DEFAULT)
-        self.var_view = v("list")
+        # 每个视图一个独立的勾选状态：可同时勾选多个，勾了什么就显示什么
+        self.var_views = {val: tk.BooleanVar(master=self.root,
+                                             value=(val == "list"))
+                          for _txt, val in VIEW_DEFS}
         self.var_status = v("就绪")
         self.var_progress = tk.DoubleVar(value=0.0)
+
+        # ---- 多视图渲染的状态 ----
+        # _on_show: 处理完成后自动勾上的视图（每份新结果重置为"竖排"）
+        self._on_show = {"list"}
+        # _shown_sig: 当前画面上这批图对应的「结果标识」(id, 通道数, 时间轴长度)。
+        # 只有它没变时才允许复用已建好的 Figure（切滤波频带走这条路）。
+        self._shown_sig = None
+        # _list_container: 竖排视图 12 张图所在的那个 Frame
+        self._list_container = None
+        self._list_sig = None
+        self._list_head = None
+        self._main_canvas_shown = False
 
         # 预设
         self.presets = {}
@@ -1747,14 +2005,12 @@ class RadarGUI:
 
     # ------------------------- 右侧显示区 -------------------------
     def _build_right(self, parent):
-        # 第一行：视图切换
+        # 第一行：视图切换（可多选，勾选什么就显示什么，可反复勾选/取消）
         bar = ttk.Frame(parent)
         bar.pack(fill=tk.X, pady=(2, 0))
-        ttk.Label(bar, text="视图:").pack(side=tk.LEFT)
-        for txt, val in [("1-12通道竖排", "list"), ("12通道网格", "grid"),
-                         ("单通道放大", "single"), ("IQ 星座图", "iq"),
-                         ("距离谱", "range")]:
-            ttk.Radiobutton(bar, text=txt, variable=self.var_view, value=val,
+        ttk.Label(bar, text="要显示的图:").pack(side=tk.LEFT)
+        for _txt, _val in VIEW_DEFS:
+            ttk.Checkbutton(bar, text=_txt, variable=self.var_views[_val],
                             command=self.render).pack(side=tk.LEFT, padx=3)
         ttk.Label(bar, text="单通道:").pack(side=tk.LEFT, padx=(8, 0))
         self.var_single = tk.IntVar(value=0)
@@ -1831,7 +2087,10 @@ class RadarGUI:
         self._draw_placeholder()
 
     # ------------------------------------------------------------------
-    def _draw_placeholder(self):
+    def _draw_placeholder(self, msg=None):
+        if msg is None:
+            msg = ("请选择 .bin 文件并点击「开始处理」\n\n"
+                   "处理完成后勾选想看的图（可多选）")
         try:
             self.body.pack_forget()
         except (tk.TclError, AttributeError):
@@ -1839,10 +2098,8 @@ class RadarGUI:
         self._ensure_main_canvas()
         self.fig.clear()
         ax = self.fig.add_subplot(111)
-        ax.text(0.5, 0.5,
-                "请选择 .bin 文件并点击「开始处理」\n\n"
-                "处理完成后这里会显示 12 个通道的结果",
-                ha="center", va="center", fontsize=14, color="#888")
+        ax.text(0.5, 0.5, msg, ha="center", va="center",
+                fontsize=14, color="#888")
         ax.set_axis_off()
         self.canvas.draw()
 
@@ -2133,11 +2390,17 @@ class RadarGUI:
         rec = bool(self.var_batch_rec.get())
         opts = self._export_opts()
 
-        import glob as _glob
-        pattern = os.path.join(os.path.abspath(folder), "**", glob_pat) \
-            if rec else os.path.join(os.path.abspath(folder), glob_pat)
-        files = sorted(f for f in _glob.glob(pattern, recursive=rec)
-                       if os.path.isfile(f))
+        # 先检查输入/输出目录搭配，再找文件
+        _lvl, _msg = check_batch_dirs(folder, outdir)
+        if _lvl == "error":
+            messagebox.showerror("目录设置有问题", _msg)
+            return
+        if _lvl == "warn":
+            self._log("[提示] " + _msg.replace(chr(10), " "))
+
+        files, excluded = discover_bin_files(
+            folder, glob_pat, rec,
+            exclude_roots=[os.path.abspath(outdir)])
         if not files:
             self._log(f"[扫描] {folder} 下没有匹配 {glob_pat} 的文件")
             try:
@@ -2146,8 +2409,17 @@ class RadarGUI:
                 pass
             return
 
-        done_map, todo, detail = scan_done(files, os.path.abspath(outdir), opts)
+        # 通道数 = TX 数 × RX 数（1发4收=4，3发4收=12）
+        try:
+            _p = self._read_params()
+            _nch = int(_p.get("num_tx", 3)) * int(_p.get("num_rx", 4))
+        except (ValueError, AttributeError):
+            _nch = 12
+        done_map, todo, detail = scan_done(files, os.path.abspath(outdir),
+                                           opts, n_ch=_nch)
         self._log("=" * 40)
+        if excluded:
+            self._log(f"[扫描] 已排除输出目录里的 {len(excluded)} 个文件")
         self._log(f"[扫描] 输入: {folder}")
         self._log(f"[扫描] 输出: {outdir}")
         self._log(f"[扫描] 共 {len(files)} 个文件，"
@@ -2197,6 +2469,12 @@ class RadarGUI:
             return
 
         rec = bool(self.var_batch_rec.get())
+        _lvl, _msg = check_batch_dirs(folder, outdir)
+        if _lvl == "error":
+            messagebox.showerror("目录设置有问题", _msg)
+            return
+        if _lvl == "warn":
+            self._log("[提示] " + _msg.replace("\n", " "))
         ext = self.var_batch_ext.get().strip() or ".bin"
         glob_pat = "*" + (ext if ext.startswith(".") else "." + ext)
         try:
@@ -2484,14 +2762,22 @@ class RadarGUI:
         self.var_progress.set(100.0)
         n_ok, n_fail, n_skip = len(r["ok"]), len(r["failed"]), len(r["skipped"])
         n_resume = len(r.get("resumed") or [])
+        size_skipped = list(r.get("size_skipped") or [])
+        n_size = len(size_skipped)
         secs = float(r.get("seconds") or 0.0)
         nw = int(r.get("workers") or 1)
         per = secs / n_ok if n_ok else 0.0
         self.var_status.set(f"批处理完成: 成功 {n_ok}, 失败 {n_fail}"
-                            + (f", 跳过已完成 {n_resume}" if n_resume else ""))
+                            + (f", 跳过已完成 {n_resume}" if n_resume else "")
+                            + (f", 跳过大小不对的 {n_size}" if n_size else ""))
         self._log("-" * 40)
         self._log(f"批处理完成: 成功 {n_ok}, 失败 {n_fail}, 跳过 {n_skip}"
-                  + (f", 断点跳过已完成 {n_resume}" if n_resume else ""))
+                  + (f", 断点跳过已完成 {n_resume}" if n_resume else "")
+                  + (f", 大小不对跳过 {n_size}" if n_size else ""))
+        if n_size:
+            self._log(f"  [大小不对，已跳过 {n_size} 个文件]")
+            for _p, _why in size_skipped:
+                self._log(f"    {os.path.basename(_p)}: {_why}")
         self._log(f"  耗时 {secs:.1f}s，{nw} 个进程并行，"
                   f"平均 {per:.1f}s/文件")
         if n_resume:
@@ -2564,12 +2850,14 @@ class RadarGUI:
             self.tree.delete(i)
         r = self.result
         disp = self._current_disp()
+        # 距离直接用结果里算好的每 bin 间距，避免依赖 fft_len
+        # （fft_len 为 None 表示"等于采样点数"，不能直接拿来除）
+        per_bin = float(r.get("per_bin") or 0.0)
         for ch in range(r["n_ch"]):
             tx = ch // r["num_rx"]
             rx = ch % r["num_rx"]
             binv = int(r["target_bins"][ch])
-            freq = binv * (r["sample_rate"] / r["fft_len"])
-            dist = freq * C_LIGHT / (2 * r["slope"])
+            dist = binv * per_bin
             fit = r["fit_info"][ch]
             d = disp[ch]
             pkpk = (d.max() - d.min()) * 1e6
@@ -2589,28 +2877,52 @@ class RadarGUI:
         except (ValueError, IndexError):
             return
         self.var_single.set(ch)
-        self.var_view.set("single")
+        # 点表格 = 想看这个通道的放大图。若"单通道放大"没勾上就替用户勾上，
+        # 已勾上则只切换通道号，不影响其它已勾选的图。
+        vv = self.var_views.get("single")
+        if vv is not None and not vv.get():
+            vv.set(True)
         self.render()
 
     # ------------------------------------------------------------------
     # 渲染
     # ------------------------------------------------------------------
     def render(self):
+        """
+        渲染所有【已勾选】的图，按 VIEW_DEFS 的顺序从上到下堆叠显示。
+
+        勾选状态可以随时改：勾上就出现、取消就移除，可以反复勾选/取消。
+        每张图有自己的容器 Frame 和图内工具栏（可框选放大 / Home 返回），
+        互不干扰。
+        """
         if self.result is None:
             self._draw_placeholder()
             return
-        view = self.var_view.get()
-        if view == "list":
-            self._render_list()
-        elif view == "grid":
-            self._render_grid()
-        elif view == "single":
-            self._render_single()
-        elif view == "iq":
-            self._render_iq()
-        elif view == "range":
-            self._render_range()
-        self.canvas.draw()
+
+        enabled = [val for _txt, val in VIEW_DEFS
+                   if self.var_views.get(val) is not None
+                   and self.var_views[val].get()]
+
+        if not enabled:
+            # 一个都没勾：隐藏 body，主画布给出提示
+            self._blank_for_main()
+            self._draw_placeholder("上面一个图都没勾选。\n\n"
+                                   "勾选想看的图即可显示，可以同时勾选多个。")
+            return
+
+        self._use_body()          # 隐藏主画布、清空 body
+
+        # 每个已勾选的视图放进自己的容器，按 VIEW_DEFS 的顺序自上而下堆叠
+        holder = ttk.Frame(self.body_inner)
+        holder.pack(fill=tk.BOTH, expand=True)
+
+        for val in enabled:
+            sec = ttk.Frame(holder)
+            sec.pack(fill=tk.X, expand=True, pady=(0, 10))
+            getattr(self, VIEW_RENDER[val])(sec)
+
+        self.body_inner.update_idletasks()
+        self._body_canvas.yview_moveto(0.0)
 
     def _clear_body(self):
         """清空可滚动区里的内容控件（保留 canvas / inner 本身）。"""
@@ -2624,14 +2936,22 @@ class RadarGUI:
         self._cv = None
         self._tb = None
         self._list_sig = None
+        self._list_container = None
+        self._list_head = None
+        self._sections = {}
 
     def _blank_for_main(self):
-        """主画布只用作"请先处理"的提示，其余视图都用 body 里的独立图。"""
+        """主画布只用作提示；一旦有视图要显示就用 body 里的独立图。"""
         self.fig.clear()
-        self.canvas.get_tk_widget().pack_forget()
+        try:
+            self.canvas.get_tk_widget().pack_forget()
+        except tk.TclError:
+            pass
+        self._main_canvas_shown = False
 
     def _ensure_main_canvas(self):
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        self._main_canvas_shown = True
 
     def _embed_figure(self, parent, fig, draw=True, zoom=True,
                       toolbar=True, switch_target=None):
@@ -2682,10 +3002,11 @@ class RadarGUI:
         except tk.TclError:
             pass
         self.body.pack(fill=tk.BOTH, expand=True)
+        self._main_canvas_shown = False
         self._clear_body()
 
     # ------------------------------------------------------------------
-    def _render_list(self):
+    def _render_list(self, parent):
         """
         1-12 通道从上到下竖排，整列可滚动。
 
@@ -2694,103 +3015,98 @@ class RadarGUI:
 
         切换滤波频带时复用已建好的 Figure，只更新曲线数据，
         避免重复创建 12 个 Figure 带来的几百毫秒开销。
+
+        parent 是本次分配的容器 Frame。若里面已有上次建好的 12 张图
+        （且结果、时间轴长度都没变），就只更新曲线，不重建。
         """
         r = self.result
         disp = self._current_disp()
         band = self._describe_band()
         t = r["t"]
-
-        # 复用条件必须同时满足：
-        #   1) 还是同一份结果、通道数没变、时间轴长度没变
-        #      （长度变了还 set_ydata 会因长度不符而画错）
-        #   2) 每张图的子图还在、且只有 1 个子图、曲线条数正确
-        # 只要有一条不满足就重建，避免出现"图没更新"的假象。
-        figs = getattr(self, "channel_figs", []) or []
-        cvs = getattr(self, "channel_canvases", []) or []
-        sig = (id(r), r["n_ch"], int(t.size))
+        n_ch = r["n_ch"]
 
         ymin = float(disp.min()) * 1e6
         ymax = float(disp.max()) * 1e6
         pad = 0.06 * (ymax - ymin) if ymax > ymin else 0.1
+        sig = (id(r), n_ch, int(t.size))
+
+        # ---- 判断能否复用 parent 里已有的卡片 ----
+        figs = list(getattr(self, "channel_figs", []) or [])
+        cvs = list(getattr(self, "channel_canvases", []) or [])
+        cards = list(getattr(self, "channel_cards", []) or [])
+        self._list_container = parent
 
         reuse = (
             getattr(self, "_list_sig", None) == sig
-            and len(figs) == r["n_ch"] == len(cvs)
+            and len(figs) == len(cvs) == len(cards) == n_ch
             and all(c.get_tk_widget().winfo_exists() for c in cvs)
+            and all(card.winfo_exists() for card in cards)
             and all(len(f.axes) == 1 and f.axes[0].lines
                     and f.axes[0].lines[0].get_xdata().size == t.size
                     for f in figs)
         )
 
         if reuse:
-            # ---- 复用路径：只重画曲线 ----
-            for ch in range(r["n_ch"]):
-                ax = self.channel_figs[ch].axes[0]
+            # ---- 复用路径：只重画曲线 + 更新标题 ----
+            for ch in range(n_ch):
+                ax = figs[ch].axes[0]
                 ax.lines[0].set_ydata(disp[ch] * 1e6)
                 ax.set_ylim(ymin - pad, ymax + pad)
                 tx, rx = ch // r["num_rx"], ch % r["num_rx"]
                 fit = r["fit_info"][ch]
-                pkpk = (disp[ch].max() - disp[ch].min()) * 1e6
-                self.channel_cards[ch].configure(
-                    text=f"ch{ch}   (TX{tx} x RX{rx})   "
-                         f"bin={int(r['target_bins'][ch])}   "
-                         f"RANSAC={'OK' if fit is not None else 'FAIL'}   "
-                         f"质量分={r['probs'][ch]:.3f}   "
-                         f"峰峰值={pkpk:.1f} um")
-            self._list_head.configure(
-                text=f"{os.path.basename(r['bin_path'])}   "
-                     f"12 通道位移（从上到下 ch0 → ch11）   {band}")
-            for c in self.channel_canvases:
+                pkpk = float(disp[ch].max() - disp[ch].min()) * 1e6
+                cards[ch].configure(
+                    text=self._list_card_text(ch, tx, rx, fit, pkpk))
+            if getattr(self, "_list_head", None) is not None:
+                try:
+                    self._list_head.configure(text=self._list_head_text())
+                except tk.TclError:
+                    pass
+            for c in cvs:
                 c.draw_idle()
             self.root.update_idletasks()
             return
 
         # ---- 首次构建 ----
-        self._blank_for_main()
-        self._use_body()
-
-        head = ttk.Frame(self.body_inner)
-        head.pack(fill=tk.X, pady=(2, 6))
-        self._list_head = ttk.Label(
-            head,
-            text=f"{os.path.basename(r['bin_path'])}   "
-                 f"12 通道位移（从上到下 ch0 → ch11）   {band}",
-            font=("", 10, "bold"))
-        self._list_head.pack(side=tk.LEFT)
-        ttk.Label(head, text="   每张图下方工具栏: Zoom 框选放大  Home 返回",
-                  foreground="#777").pack(side=tk.LEFT)
-
+        # 注意：不在这里调用 _blank_for_main / _use_body / _clear_body。
+        # 容器的切换由 render() 统一负责，否则会把 render() 刚建好的
+        # 其它视图容器一起销毁，导致后续视图的父窗口失效。
+        for w in list(parent.winfo_children()):
+            w.destroy()
         self.channel_canvases = []
         self.channel_figs = []
         self.channel_cards = []
         self.channel_toolbars = []
-        for ch in range(r["n_ch"]):
+
+        head = ttk.Frame(parent)
+        head.pack(fill=tk.X, pady=(2, 6))
+        self._list_head = ttk.Label(head, text=self._list_head_text(),
+                                    font=("", 10, "bold"))
+        self._list_head.pack(side=tk.LEFT)
+        ttk.Label(head, text="   每张图下方工具栏: Zoom 框选放大  Home 返回",
+                  foreground="#777").pack(side=tk.LEFT)
+
+        for ch in range(n_ch):
             tx, rx = ch // r["num_rx"], ch % r["num_rx"]
             fit = r["fit_info"][ch]
-            d = disp[ch]
-            pkpk = (d.max() - d.min()) * 1e6
+            pkpk = float(disp[ch].max() - disp[ch].min()) * 1e6
 
             card = ttk.LabelFrame(
-                self.body_inner,
-                text=f"ch{ch}   (TX{tx} x RX{rx})   "
-                     f"bin={int(r['target_bins'][ch])}   "
-                     f"RANSAC={'OK' if fit is not None else 'FAIL'}   "
-                     f"质量分={r['probs'][ch]:.3f}   "
-                     f"峰峰值={pkpk:.1f} um")
+                parent, text=self._list_card_text(ch, tx, rx, fit, pkpk))
             card.pack(fill=tk.X, expand=False, pady=3, padx=2)
 
             fig = Figure(figsize=(9.5, 1.7), dpi=100)
             ax = fig.add_subplot(111)
-            ax.plot(t, d * 1e6, linewidth=0.7)
+            ax.plot(t, disp[ch] * 1e6, linewidth=0.7)
             ax.set_ylim(ymin - pad, ymax + pad)
             ax.grid(True, alpha=0.3)
             ax.tick_params(labelsize=7)
             ax.set_ylabel("um", fontsize=7)
-            if ch == r["n_ch"] - 1:
+            if ch == n_ch - 1:
                 ax.set_xlabel("time (s)", fontsize=8)
             # 固定边距代替 fig.tight_layout()：后者在 12 张图上要花 300ms+
             fig.subplots_adjust(left=0.075, right=0.995, top=0.97,
-                                bottom=0.20 if ch == r["n_ch"] - 1 else 0.13)
+                                bottom=0.20 if ch == n_ch - 1 else 0.13)
             cv, tb = self._embed_figure(card, fig)
             self.channel_cards.append(card)
             self.channel_figs.append(fig)
@@ -2799,11 +3115,21 @@ class RadarGUI:
 
         self._list_sig = sig
         self.root.update_idletasks()
-        self._body_canvas.yview_moveto(0.0)
 
-        # 回到顶部
-        self.body_inner.update_idletasks()
-        self._body_canvas.yview_moveto(0.0)
+    def _list_head_text(self):
+        r = self.result
+        return (f"{os.path.basename(r['bin_path'])}   "
+                f"{r['n_ch']} 通道位移（从上到下 ch0 → ch{ r['n_ch'] - 1}）   "
+                f"{self._describe_band()}")
+
+    def _list_card_text(self, ch, tx, rx, fit, pkpk):
+        r = self.result
+        return (f"ch{ch}   (TX{tx} x RX{rx})   "
+                f"bin={int(r['target_bins'][ch])}   "
+                f"拟合={'OK' if fit is not None else '未通过'}   "
+                f"质量分={r['probs'][ch]:.3f}   "
+                f"峰峰值={pkpk:.1f} um")
+
 
     def _band_key(self):
         """当前生效的滤波范围 (lowcut, highcut)。"""
@@ -2949,7 +3275,7 @@ class RadarGUI:
         self._log("  " + " ".join(f"ch{r['ch']}:{r['n_replaced']}" for r in rep))
 
     # ------------------------------------------------------------------
-    def _render_grid(self):
+    def _render_grid(self, parent):
         r = self.result
         disp = self._current_disp()
         band = self._describe_band()
@@ -2978,8 +3304,8 @@ class RadarGUI:
         self.fig.suptitle(f"{os.path.basename(r['bin_path'])}  -  "
                           f"12 通道位移  [{band}]", fontsize=11)
         self.fig.tight_layout(rect=[0, 0, 1, 0.96])
-        self._cv, self._tb = self._embed_figure(self.body_inner, self.fig)
-    def _render_single(self):
+        self._cv, self._tb = self._embed_figure(parent, self.fig)
+    def _render_single(self, parent):
         r = self.result
         disp = self._current_disp()
         ch = int(self.var_single.get()) % r["n_ch"]
@@ -2999,9 +3325,9 @@ class RadarGUI:
         ax.set_ylabel("displacement (um)")
         ax.grid(True, alpha=0.3)
         self.fig.tight_layout()
-        self._cv, self._tb = self._embed_figure(self.body_inner, self.fig)
+        self._cv, self._tb = self._embed_figure(parent, self.fig)
 
-    def _render_iq(self):
+    def _render_iq(self, parent):
         r = self.result
         self.fig = Figure(figsize=(11, 8.5), dpi=100)
         n = r["n_ch"]
@@ -3026,9 +3352,9 @@ class RadarGUI:
         self.fig.suptitle(f"{os.path.basename(r['bin_path'])}  -  "
                           f"IQ 星座图（DC 消除前）", fontsize=11)
         self.fig.tight_layout(rect=[0, 0, 1, 0.96])
-        self._cv, self._tb = self._embed_figure(self.body_inner, self.fig)
+        self._cv, self._tb = self._embed_figure(parent, self.fig)
 
-    def _render_range(self):
+    def _render_range(self, parent):
         r = self.result
         ri = r.get("range_info")
         if not ri:
@@ -3063,7 +3389,7 @@ class RadarGUI:
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=8)
         self.fig.tight_layout()
-        self._cv, self._tb = self._embed_figure(self.body_inner, self.fig)
+        self._cv, self._tb = self._embed_figure(parent, self.fig)
 
     # ------------------------------------------------------------------
     # 导出

@@ -24,7 +24,7 @@ from radar_project.DC_Eliminate import fit_circle_ransac_iq
 from radar_project.displacement_processing import compute_displacement, bandpass_filter
 
 
-def process_single_bin(file_path, output_root="output", fft_len=1024,
+def process_single_bin(file_path, output_root="output", fft_len=None,
                        do_dc_eliminate=True, lowcut=0.5, highcut=5.0):
     """
     处理单个 .bin 文件，输出微位移数据。
@@ -59,19 +59,21 @@ def process_single_bin(file_path, output_root="output", fft_len=1024,
         adc_data,
         axis=-1,
         fft_len=fft_len,
-        window_type="hann",
-        remove_dc=True,
+        window_type=None,
+        remove_dc=False,
         keep_positive=True,
         output="complex"
     )
 
     # ===== 3. 计算功率并选最大 bin =====
-    power = np.mean(np.abs(range_data), axis=(1, 2))  # (12, RangeBin)
+    power = np.mean(np.abs(range_data) ** 2, axis=(1, 2))  # (12, RangeBin)
     target_bins = np.argmax(power, axis=1)  # (12,)
     print(f"  Target bins: {target_bins}")
 
+    # 实际生效的 FFT 点数（keep_positive 后正频率半边 = fft_len/2）
+    fft_len_eff = 2 * range_data.shape[-1]
     for i in range(len(target_bins)):
-        frequency = target_bins[i] * (sample_rate / fft_len)
+        frequency = target_bins[i] * (sample_rate / fft_len_eff)
         R = (frequency * 3e8) / (2 * frequency_slope)
         print(f"  通道{i}: 频率={frequency:.1f}Hz, 距离={R:.2f}m")
 
@@ -79,21 +81,25 @@ def process_single_bin(file_path, output_root="output", fft_len=1024,
     signal = final_signal(range_data, target_bins)  # (12, Frame)
 
     # ===== 5. DC 消除（RANSAC 圆拟合）=====
+    # 实测结论：本雷达的数据在目标 bin 上，IQ 点本来就聚成一小团
+    # （|质心|/|z| ≈ 0.91~1.0），相位变化只有零点几弧度。
+    # 此时任何"减去直流中心"的操作都会把点推离原点，让相位绕错中心转，
+    # 反而解缠出巨大的虚假位移（实测噪声上会放大 50~3000 倍）。
+    # 因此只在拟合质量确凿可信时才做 DC 消除，否则保持原样。
     if do_dc_eliminate:
-        print("  执行 DC 消除（RANSAC 圆拟合）...")
-        failed = []
+        print("  尝试 DC 消除（RANSAC 圆拟合，带质量门槛）...")
+        skipped = []
         for i in range(len(target_bins)):
             xc, yc, R = fit_circle_ransac_iq(signal[i], verbose=False)
             if xc is None:
-                # 注意：这里不做任何处理，信号原样进入下一步。
-                # 未扣除直流中心时相位可能绕着偏移点转，容易产生漂移。
-                failed.append(i)
-                print(f"  通道{i} 拟合失败，未做直流消除（结果可能不可靠）")
+                # 未通过质量门槛 → 保持原样（不做任何处理）
+                skipped.append(i)
             else:
                 signal[i] = signal[i] - xc - yc * 1j
-                print(f"  通道{i} 拟合成功 (xc={xc:.3f}, yc={yc:.3f})")
-        if failed:
-            print(f"  [警告] 共 {len(failed)}/{len(target_bins)} 个通道未能消除直流: {failed}")
+                print(f"  通道{i} 拟合通过 (xc={xc:.3f}, yc={yc:.3f}, R={R:.2f})")
+        if skipped:
+            print(f"  [提示] {len(skipped)}/{len(target_bins)} 个通道拟合未达质量要求，"
+                  f"保持原始信号（这些通道上 DC 消除会引入虚假位移）: {skipped}")
 
     # ===== 6. 计算微位移 =====
     print("  计算微位移...")

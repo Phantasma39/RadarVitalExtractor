@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = Path(sys.argv[1]) if len(sys.argv) >= 2 else ROOT / "data" / "TEST.bin"
 OUT = Path(sys.argv[2]) if len(sys.argv) >= 3 else ROOT / "output_TEST"
 
-FFT_LEN = 1024
+FFT_LEN = 256
 FC = 77e9
 FRAME_RATE = 250
 SLOPE = 80e12
@@ -45,8 +45,8 @@ virtual = read_and_decode(BIN, num_frames=6250, num_chirps=24,
 print(f"virtual shape = {virtual.shape}  (12 通道, 6250 帧, 8 chirp/TX, 256 采样)")
 
 print("Range FFT ...")
-rd = range_fft(virtual, axis=-1, fft_len=FFT_LEN, window_type="hann",
-               remove_dc=True, keep_positive=True, output="complex")
+rd = range_fft(virtual, axis=-1, fft_len=FFT_LEN, window_type=None,
+               remove_dc=False, keep_positive=True, output="complex")
 
 power = np.mean(np.abs(rd), axis=(1, 2))
 bins = np.argmax(power, axis=1)
