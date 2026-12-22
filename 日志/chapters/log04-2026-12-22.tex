@@ -1,0 +1,533 @@
+% =====================================================================
+%  日志 04 —— 2026-12-22
+%  IQ 星座图诊断、25 cm 候选窗复核、8 文件形态分析与方法查新
+% =====================================================================
+\chapter{日志 04（2026-12-22）：IQ 星座图诊断、25 cm 候选窗复核与方法查新}
+
+\section{本次工作概览}
+
+日志 03 定了“在给定大致距离的候选窗内，用 0.7--2.0\,Hz 心率带 SNR 最大来选一个
+range bin”的规则。之后又完成了以下工作，本篇统一记录：
+
+\begin{enumerate}[leftmargin=2em]
+  \item 澄清 chirp 分组、开头丢帧对齐、SNR 计算链路和离散频率轴；
+  \item 按实际摆位可能约 25\,cm 的提示，把候选窗扩到 bin 1--6 重算 SNR，
+        确认此前“最大值落在边界”是 15\,cm 窗（bin 1--4）截断造成的假象；
+  \item 新写 \file{rebuild/iq\_constellation.py}，对随机文件画两种图：
+        (a) 未做 FFT 的原始 ADC I/Q 点云；(b) range FFT 选中 bin 的慢时间 I/Q 星座图；
+        只画图，不做任何圆/椭圆拟合；
+  \item 诊断“原始点云为何看不到圆弧”，并检查是否为 IIQQ 读取或解包错误；
+  \item 按 25\,cm 候选窗（bin 1--6）再随机抽 8 个新文件画星座图，
+        记录形态差异和简单的几何诊断量，分析“有的像弧、有的像一小团”的原因；
+  \item 检索公开文献，核对“range FFT 后对目标 bin 的慢时间 I/Q 做圆拟合去直流”
+        是否为首创，并给出论文创新点的表述建议；
+  \item 日志版式同期改为不显示章号、篇内按“第 N 部分”编号（本日志即按新版式排版）。
+\end{enumerate}
+
+\textbf{本次没有做}：圆/椭圆拟合、DC 消除、修改 \file{demo.py} 的选门实现、
+修改 SNR 的频带参数。以下“下一步”只是列出待决策项，等待用户确认后再动代码。
+
+\section{基础核对}
+
+\subsection[chirp 分组与丢帧对齐]{chirp 分组与丢帧对齐：chirp \% 3 的含义}
+
+mmWave Studio 的 Chirp 面板定义了 3 个 chirp 配置（分别对应 TX0、TX1、TX2），
+Frame 面板为 Chirp Start 0、Chirp End 2、\textbf{No of Chirp Loops = 8}。
+Loop 的含义是把 Chirp 0、1、2 这个序列重复 8 遍，因此每帧 24 个 chirp 是\textbf{交错}的：
+
+\begin{center}
+\small
+\begin{tabular}{lcccccccc}
+\toprule
+chirp 下标 & 0 & 1 & 2 & 3 & 4 & 5 & 6 & $\dots$ \\
+发射 TX & TX0 & TX1 & TX2 & TX0 & TX1 & TX2 & TX0 & $\dots$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+同一 TX 对应 chirp 下标 $0,3,6,\dots,21$（其余两组类似），即
+\code{core.chirp\_groups} 中的 \code{np.arange(tx, 24, 3)}；
+同一个 TX 每隔 3 个 chirp 出现一次，帧周期 4\,ms、24 chirp/帧时
+$\Delta t = 4\,\mathrm{ms}/24\times 3 = 0.5\,\mathrm{ms}$，即 2\,kHz 慢时间采样。
+“连续 8 个 chirp 属于同一个 TX”是另一种 Chirp 配置，不是本数据的情况。
+
+开头零填充的丢弃由 \code{detect\_warmup} 完成：逐帧检查，返回“最后一个含全零采样点的帧号 + 1”。
+因此丢掉的是 \textbf{整数帧}（每帧 24 个 chirp，丢弃的 chirp 一定是 24 的整数倍），
+下一帧仍从 TX0 的 chirp 0 开始，\code{chirp \% 3} 分组不会乱序。
+零填充的起点/终点不一定按 chirp 或帧对齐，但判定规则是“一帧内只要有零就丢整帧”，
+所以半帧不会混进来；代价是最多多丢 1 帧（4\,ms，约占 25\,s 的 0.016\,\%）。
+在 \code{yjh\_11} 上丢弃 97 帧后 \code{valid\_chirp\_ratio = 1.0}，之后全部 chirp 有效。
+
+\subsection{SNR 的计算对象与离散频率轴}
+
+SNR 不是直接在原始 ADC 或解缠前的相位上算，也不是在带通滤波后的波形上算，顺序是：
+
+\begin{enumerate}[leftmargin=2em]
+  \item 每个 chirp 内取目标 bin 的复数相位并解缠（同一 TX 的 8 个 chirp 拼成 2\,kHz 序列）；
+  \item 按 $\Delta d=\lambda\Delta\phi/(4\pi)$ 转成位移（$\mu$m），每帧内 8 个 chirp 的位移平均 -> 250\,Hz；
+  \item 缺失值插值、线性去趋势（\code{fill\_and\_detrend}）；
+  \item Welch PSD（Hann 窗，\code{nperseg=min(2048,N)}，默认 50\% 重叠，\code{detrend=False}）；
+  \item 按式 \eqref{eq:log04-snr} 计算每个通道的 SNR，再对 12 个通道取中位数作为该 bin 的 SNR。
+\end{enumerate}
+
+\begin{equation}
+  \mathrm{SNR}_k = 10\log_{10}\frac{\max_{0.7\le f\le 2.0}P_k(f)}
+  {\operatorname{median}_{5\le f\le 30}P_k(f)}.
+  \label{eq:log04-snr}
+\end{equation}
+
+离散频率轴为 $f_k = k f_s/N_{\mathrm{seg}}$：
+$f_s=250$\,Hz、$N_{\mathrm{seg}}=2048$ 时 $\Delta f=0.12207$\,Hz；
+0.7--2.0\,Hz 对应第 6--16 格（0.732、0.854、$\dots$、1.953\,Hz）。
+\code{cardiac\_peak\_hz} 是这些格中 PSD 最大的那一格，不做插值；
+心率换算为 $f\times 60$。每半段 12.5\,s（3125 帧）在 2048 点分段、50\% 重叠下
+有 2 个 Welch 分段。
+
+关于呼吸：呼吸基频（0.1--0.5\,Hz）本身在心率带之外，但 2--4 次谐波可以落入
+0.7--2.0\,Hz。因此“某个 bin 有呼吸成分”不足以说明它选对了手腕脉搏；
+呼吸只能说明不是纯静态桌面反射，仍需排除“0.7--2.0\,Hz 最大峰其实是呼吸谐波”的情况。
+这一风险在本篇第 \ref{sec:log04-8files} 节的 0.73\,Hz 现象里再次出现。
+
+\section[按实际距离约 25 cm 复核 bin 1--6 的 SNR]{按实际距离约 25\,cm 复核 bin 1--6 的 SNR}
+\label{sec:log04-bin16}
+
+\subsection[问题：15 cm 窗下所有文件都选 bin 4]{问题：15\,cm 窗下所有文件都选 bin 4}
+
+首轮星座图实验默认用 15\,cm 窗（bin 1--4）和三文件（seed=0 随机抽到
+\code{yjh\_11}、\code{lqb\_3}、\code{tm\_5}），三个文件都选出窗右端的 bin 4。
+用户指出这样“最大值落在边界上不妥”，并回忆实际测量距离约为 \textbf{25\,cm}。
+于是先对这三份文件直接把候选 bin 扩到 1--6 重新计算：
+
+\begin{table}[H]
+\centering
+\caption{同一 3 个随机文件在 bin 1--6 的整窗心率带 SNR（dB）。三个文件峰值均在内部 bin 4}
+\label{tab:log04-3files16}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}l c c c c c c c c@{}}
+\toprule
+文件 & bin1 & bin2 & bin3 & bin4 & bin5 & bin6 & 峰值 bin & 峰值频率 \\
+\midrule
+\code{yjh\_11} & 22.00 & 19.72 & 26.15 & \textbf{27.86} & 23.43 & 21.51 & 4 & 0.85\,Hz \\
+\code{lqb\_3}  & 26.43 & 24.26 & 30.19 & \textbf{33.14} & 27.66 & 27.95 & 4 & 0.73\,Hz \\
+\code{tm\_5}   & 19.46 & 20.39 & 22.23 & \textbf{26.29} & 24.56 & 20.68 & 4 & 0.73\,Hz \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+距离轴：bin 1--6 分别约 7.3、14.6、22.0、29.3、36.6、43.9\,cm。
+25\,cm 介于 bin 3--4 之间，峰值落在 bin 4（29.3\,cm）与摆位吻合，
+且离窗右端 bin 6 还有 2 格。
+
+\subsection{10 个随机文件复核}
+
+为了排除 3 个文件的偶然性，又对 10 个随机文件（seed=0，全部有效帧）计算 bin 1--6 的整窗 SNR：
+
+\begin{table}[H]
+\centering
+\caption{10 个随机文件在 bin 1--6 上的平均心率带 SNR 与逐文件峰值位置}
+\label{tab:log04-10files16}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\dimexpr\textwidth-10pt\relax}{@{}l c c c c c c@{}}
+\toprule
+bin & 1 & 2 & 3 & 4 & 5 & 6 \\
+距离 (cm) & 7.3 & 14.6 & 22.0 & 29.3 & 36.6 & 43.9 \\
+\midrule
+平均 SNR (dB) & 24.43 & 22.50 & 29.79 & \textbf{31.36} & 27.11 & 25.51 \\
+峰值所在文件数 & 0 & 0 & 3 & \textbf{6} & 1 & 0 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{assets/log04_bin16_snr.png}
+  \caption{10 个随机文件在 bin 1--6 的平均 SNR（左）与峰值位置分布（右）。平均 SNR 在 bin 4 达到最大，峰值分布为 bin 3$\times$3、bin 4$\times$6、bin 5$\times$1，边界 bin 1/6 均为 0}
+  \label{fig:log04-bin16}
+\end{figure}
+
+\textbf{结论}：平均 SNR 在 bin 4（31.36\,dB）最大，其次 bin 3（29.79\,dB）和
+bin 5（27.11\,dB），向两侧下降；10 个文件没有一个把峰值放在 bin 1 或 bin 6。
+此前 bin 4 看起来“落在边界上”只是 15\,cm 窗（bin 1--4）把右侧截断了。
+后续实验按 25\,cm 摆位使用候选窗 \textbf{bin 1--6}（命令 \code{--center-cm 25 --half-width 3}）。
+
+\section{两类 IQ 图：原始点云与 range-bin 星座图}
+
+\subsection{画法与定义}
+
+新脚本 \file{rebuild/iq\_constellation.py} 随机抽若干 \code{.bin} 文件，每个文件画 12 个虚拟通道
+（\code{ch = tx*4 + rx}）两组图，均\textbf{不做圆/椭圆拟合}：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{原始 ADC I/Q 点云}（\file{raw\_iq\_cloud.png}）：
+        未做 FFT 的原始复采样。每个通道取该 TX 的 8 个 chirp 的全部 256 个采样点；
+        帧按 25 帧（0.1\,s）抽样，子图最多均匀随机画 12000 点。
+  \item \textbf{range bin 星座图}（\file{rangebin\_constellation\_bin\{k\}.png}）：
+        每个 chirp 加 Hann 窗做 256 点 range FFT，在选中的 bin 上取复数；
+        同一帧同一 TX 的 8 个 chirp 复数平均，得到每帧一个复数（250\,Hz），
+        把整段 25\,s 的 (I, Q) 画成星座图。
+\end{enumerate}
+
+选门仍用日志 03 的 \code{cardiac\_snr} 规则（候选取值窗内 SNR 最大的 bin）。
+原始点云图标题会标明抽样步长与最大点数；星座图标题标明选中 bin、候选窗与 SNR。
+
+\subsection[首轮 3 个文件的选门结果（15 cm 窗）]{首轮 3 个文件的选门结果（15\,cm 窗）}
+
+\begin{table}[H]
+\centering
+\caption{首轮星座图实验（seed=0，15\,cm 窗 bin 1--4）的选门结果}
+\label{tab:log04-first3}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}l c c c c c c c@{}}
+\toprule
+文件 & 丢弃帧 & bin1 SNR & bin2 SNR & bin3 SNR & bin4 SNR & 选中 & 峰值频率 \\
+\midrule
+\code{yjh\_11} & 97 & 22.00 & 19.72 & 26.15 & \textbf{27.86} & bin 4 & 0.85\,Hz \\
+\code{lqb\_3}  & 52 & 26.43 & 24.26 & 30.19 & \textbf{33.14} & bin 4 & 0.73\,Hz \\
+\code{tm\_5}   & 104 & 19.46 & 20.39 & 22.23 & \textbf{26.29} & bin 4 & 0.73\,Hz \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+三个文件的 range-bin 星座图都能看到弧形/弯曲轨迹：\code{lqb\_3}、\code{tm\_5} 较清楚，
+\code{yjh\_11} 稍散但仍可见回环。随后把候选窗改成 25\,cm 的 bin 1--6，又完成了 8 个新文件（第 \ref{sec:log04-8files} 节）。
+
+\section{原始点云为什么看不到圆弧：诊断与读取检查}
+
+在此只展示 \code{yjh\_11} 的原始点云作为代表：12 个通道都只是一团近圆形的杂散点，
+看不到像论文 range-bin 星座图那样的单段圆弧。为确认这不是读错文件，做了以下检查。
+
+\subsection{原始数据统计与距离谱}
+
+在 \code{yjh\_11} 的前 300 个有效帧上（TX0/RX0 等 4 个 RX 类似）：
+
+\begin{itemize}[leftmargin=2em]
+  \item 原始复数均值约 $(-22.1 + 37.3j)$，模长仅 \textbf{43.4} counts；
+        而到各点均值的平均距离约 \textbf{458} counts（范围 50--1202），
+        说明原始点云不是“被一个大 DC 偏移推离原点的小圆”，而是大范围多分量混合云；
+  \item 原始数据一个 chirp 的 256 个采样点里，最强反射在 \textbf{bin 26/27}
+        （约 190--198\,cm；不同帧段峰值在 26 与 27 间变化），
+        其次为 bin 6（44\,cm）、bin 22/23（160--170\,cm）、bin 4（29\,cm）；
+        bin 4 的功率比最强峰低约 4\,dB，且与多个强 bin 同量级；
+  \item bin 26 在单个 chirp 的 256 点内要转约 26 圈，bin 4 也要转 4 圈；
+        多个不同拍频的正弦叠加后，轨迹是多次绕圈、互相穿插的曲线，而不是单一圆弧；
+  \item 原始数据均值（约 43 counts）与原始交流幅度（数百 counts）相比很小；
+        “体量很大的 DC 中心”是在 range FFT 后由某个 bin 内的静态杂波相干积累形成的，
+        两者不是同一个量。
+\end{itemize}
+
+\subsection{读取与解包检查}
+
+用 600 个有效帧对比三种 I/Q 排布假设（同 TX 内 4 个 RX 在 bin 复数的慢时间相关性，
+以及距离谱峰/中位比）：
+
+\begin{table}[H]
+\centering
+\caption{\code{yjh\_11} 上三种 I/Q 排布假设的检查结果（IIQQ 明显最好）}
+\label{tab:log04-layout}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}l c c c@{}}
+\toprule
+排布假设 & RX 两两复相关均值 & RX 相关最小值 & 距离谱峰/中位 \\
+\midrule
+\textbf{IIQQ（当前）} & \textbf{0.942} & \textbf{0.925} & \textbf{25.3\,dB} \\
+IQIQ & 0.799 & 0.751 & 22.3\,dB \\
+IIIIQQQQ & 0.793 & 0.732 & 22.7\,dB \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+此外 IIQQ 下同 TX 的 8 个 chirp 复相干增益为 1.0000；丢 warmup 后有效 chirp 比例为 1.0；
+range-bin 星座图在 12 个通道上能形成跨帧一致的弧段。若 I/Q 字节配对或
+chirp 分组错误，相位会变成杂乱噪声，这些一致性都无法成立。
+因此“原始点云看不出圆弧”不是读取错误，而是原始数据本身包含所有距离门的叠加。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{assets/log04_raw_iq_cloud_yjh11.png}
+  \caption{\code{yjh\_11} 的原始 ADC I/Q 点云（12 通道）。每通道为 8 个 chirp 的 256 点原采样（帧步长 25）；各通道基本是一团无清晰单圆弧的点云}
+  \label{fig:log04-raw}
+\end{figure}
+
+\subsection{理论对照：为什么理想模型应是圆，而原始点云不是}
+
+对\textbf{单一主导散射体}，正交下变频后的复基带信号可写成
+\begin{equation}
+  z(t)=\underbrace{A e^{j\left(\phi_0+\frac{4\pi\Delta R(t)}{\lambda}\right)}}_{\text{运动目标}}
+       +\underbrace{D}_{\text{静态杂波与直流偏置}},
+  \qquad D=I_{\mathrm{dc}}+jQ_{\mathrm{dc}}.
+  \label{eq:log04-model}
+\end{equation}
+没有直流偏移时，轨迹是圆心在原点、半径 $A$ 的圆；有静态杂波时圆心平移到 $D$。
+脉搏位移约 30\,$\mu$m 时，相位摆幅只有 $4\pi\times30\,\mu\mathrm{m}/\lambda\approx0.10$\,rad
+（约 $5.5^\circ$），所以即使距离门选对，纯脉搏轨迹也只是很短的一段弧，
+肉眼看可能只是一小团；要看到明显的大圆弧，需要较大的相位摆幅（呼吸/体动等），
+或者较长的累积观测。反过来，若同一距离门里同时有多个静态/运动散射体、
+目标跨距离门导致幅度调制、或 I/Q 不平衡，轨迹还会变成椭圆、螺旋、实心圆或乱团。
+
+原始 ADC 的 256 点则是 \textbf{所有距离门同时存在时的快时间 + 慢时间混合}：
+\begin{equation}
+  z[n] = D + \sum_k A_k e^{j\left(2\pi f_{b,k}nT_s+\frac{4\pi R_k(t)}{\lambda}\right)} + \text{噪声},
+\end{equation}
+它不满足“单一主导复指数”的条件，
+因此不应期望在原始点云里看到单圆弧；圆弧现象只有在选出一个 range bin、去掉其他距离的拍频后才会出现。
+这也正是后续把圆/椭圆拟合放在 range-bin 星座图而不是原始 ADC 上的原因。
+
+\section[8 个新文件的星座图形态与诊断（25 cm，bin 1--6）]{8 个新文件的星座图形态与诊断（25\,cm，bin 1--6）}
+\label{sec:log04-8files}
+
+用 seed=1 再随机抽 8 个新文件，候选窗为 25\,cm 对应的 bin 1--6（命令见第 \ref{sec:log04-files} 节）。
+选门结果：bin 4 选中 5 次、bin 5 选中 3 次，全部在窗内部。
+
+\subsection{逐文件结果}
+
+\begin{table}[H]
+\centering
+\caption{8 个随机文件的星座图形态与诊断量（文件名省略前缀 \code{adc\_data\_Raw\_}；点团/DC 与漂移/点团为 12 通道中位数）}
+\label{tab:log04-8files}
+\footnotesize
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.235\textwidth} c c c c >{\raggedright\arraybackslash}X@{}}
+\toprule
+文件 & bin & SNR/dB & 点团/DC & 漂移/点团 & 形态描述 \\
+\midrule
+\code{hqb\_11} & 5 & 25.87 & 0.17 & 0.91 & 圆弧最清晰：TX2 大 C 形弧，TX1 也有清晰弧段 \\
+\code{6（桌上血压）\_7} & 5 & 28.32 & 0.08 & 0.49 & 较大弯曲弧带，仍有多个密团 \\
+\code{3\_12} & 4 & 34.38 & 0.06 & 0.79 & 多段弧与回环，轨迹不连续 \\
+\code{tql\_41} & 4 & 33.47 & 0.20 & 1.39 & 宽散多毛刺，有弯曲趋势 \\
+\code{person7\_1} & 4 & 30.43 & 0.06 & 0.87 & 多条平行细长带，两端成密团 \\
+\code{6（桌上血压）\_0} & 4 & 28.96 & 0.27 & 1.65 & 很怪：长斜线 + 两端密团 \\
+\code{xy\_0} & 5 & \textbf{36.33} & \textbf{0.68} & 0.72 & 大范围乱回环，几乎不像单圆 \\
+\code{yjh\_14} & 4 & 25.98 & 0.05 & 1.34 & 只有几个小团，弧不明显 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+其中诊断量的定义（均为每通道计算后取中位数；\textbf{不是}圆拟合结果）：
+
+\begin{itemize}[leftmargin=2em]
+  \item 点团/DC $=$ 点团到均值的 RMS / 平均复数模长：越小说明静态矢量越压倒动态分量；
+  \item 漂移/点团 $=$ $|\overline{z}_{\mathrm{前半}}-\overline{z}_{\mathrm{后半}}|$ / 点团 RMS：
+        大于 1 表示前后两半的平均位置漂移已经超过点团自身尺度；
+  \item 幅度 CV $=\sigma(|z|)/\overline{|z|}$：反映幅度调制；8 文件范围为 0.04--0.34；
+  \item 半径 CV $=\sigma(|z-\bar z|)/\overline{|z-\bar z|}$：反映“点离均值中心的距离”是否恒定；
+        8 文件范围为 0.30--0.76（理想单圆应接近 0）；
+  \item 弧张角（仅记录，不用于拟合）：把 $z-\bar z$ 的相位解缠后取 97.5\% 与 2.5\% 分位的差；
+        8 文件粗值 209--1361$^\circ$，可超过 360$^\circ$ 是因为多点绕圈与漂移，不能当作单弧张角。
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{assets/log04_constellation_arc_hqb11.png}
+  \caption{\code{hqb\_11}，bin 5（36.6\,cm），SNR 25.87\,dB：圆弧最清楚的代表。同一 TX 内 4 个 RX 形态相似，不同 TX 组差异很大}
+  \label{fig:log04-hqb11}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{assets/log04_constellation_bands_person7.png}
+  \caption{\code{person7\_1}，bin 4（29.3\,cm），SNR 30.43\,dB：多条平行细长带、两端成密团。点团/DC 只有 0.06，静态矢量远大于动态分量}
+  \label{fig:log04-person7}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{assets/log04_constellation_line_6_0.png}
+  \caption{\code{6（桌上血压）\_0}，bin 4（29.3\,cm），SNR 28.96\,dB：长斜线加两端密团；前后半段平均位置漂移是点团尺度的 1.65 倍}
+  \label{fig:log04-6-0}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{assets/log04_constellation_loops_xy0.png}
+  \caption{\code{xy\_0}，bin 5（36.6\,cm），SNR 36.33\,dB（8 个文件里最高），但星座图大范围杂乱回环。SNR 高并不等于星座图干净}
+  \label{fig:log04-xy0}
+\end{figure}
+
+\subsection{为什么有的像圆弧，有的很怪，而且多是“一小团一小团”}
+
+\paragraph{1. 理想圆的三个前提常被破坏。}
+式 \eqref{eq:log04-model} 要求：圆心 $D$ 固定、半径 $A$ 稳定、相位摆幅足够。
+本批数据里：多数文件的动态分量相对静态矢量很小（点团/DC 为 0.05--0.20），
+30\,$\mu$m 脉搏本身就只对应约 $0.1$\,rad 的短弧，因此很容易缩成“小团”；
+少数文件动态分量很大（\code{xy\_0} 为 0.68），但其中混入了呼吸、手臂或手腕整体运动，
+于是形成大回环的“乱云”。
+
+\paragraph{2. 摆速不均匀导致密团 + 细线。}
+即使圆心固定，正弦式运动的点在两端（转向点）速度接近零、停留时间长，点数密集；
+中间快速经过的部分点数少，只剩细线连接。25\,s 内多个周期、慢漂移叠加后，
+就形成“多个小团 + 平行细带 + 连接细线”（如 \code{person7\_1}、\code{6（桌上血压）\_0}）。
+
+\paragraph{3. 圆心、半径都不是常数。}
+漂移/点团为 0.49--1.65，说明 25\,s 内静态杂波中心漂移与点团同量级；
+半径 CV 0.30--0.76、幅度 CV 0.04--0.34，说明半径也不恒定。
+来源包括：手臂/手腕轻微调整、呼吸耦合、手与衣物多径变化、同一 7.3\,cm 距离门内
+多散射体混合、跨距离门幅度调制。结果就是螺旋、椭圆或多段弧，不能用一个固定圆解释。
+不同 TX 组差别大、同组 4 个 RX 高度相似，符合空间/多径差异，而非随机噪声。
+
+\paragraph{4. SNR 高不等于星座图干净，且 0.73\,Hz 落在频带下边界。}
+\code{xy\_0} 的 SNR 最高（36.33\,dB）却最乱，因为 SNR 只看 0.7--2.0\,Hz 峰值相对
+5--30\,Hz 噪声底，不衡量低频漂移、圆心漂移、半径变化与多散射体混合。
+更值得注意的是：8 个文件中有 \textbf{5 个}选出的峰值频率是 \textbf{0.73\,Hz}，
+正好是 0.7--2.0\,Hz 频带在 Welch 网格（$\Delta f=0.122$\,Hz）上的\textbf{最低一格}
+（首轮 3 个里也有 2 个是 0.73\,Hz）。它可能来自低频呼吸/漂移裙边，也可能不是真实心率峰
+（0.73\,Hz $\approx$ 44\,bpm 偏低），这会让某些“选中 bin”的星座图其实不是干净脉搏弧。
+这是后续需要先确认的方法问题（见第 \ref{sec:log04-decisions} 节），本次尚未改频带。
+
+\section{文献检索与方法定位}
+
+\subsection{基本信息}
+
+为了确认“先 range FFT 选目标 bin，再在慢时间 I/Q 上做圆/椭圆拟合去直流”的新颖性，
+检索了公开文献（Web/Google Scholar 摘要级检索，未做正式 incoPat/CNKI/IEEE 全文查新）：
+
+\begin{table}[H]
+\centering
+\caption{与“range bin + IQ 圆拟合/直流校正”最相关的公开工作}
+\label{tab:log04-lit}
+\footnotesize
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.24\textwidth} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{0.24\textwidth}@{}}
+\toprule
+文献/来源 & 核心做法 & 与本项目的关系 \\
+\midrule
+Liu 等，IEEE TBioCAS 2021（DOI 10.1109/TBCAS.2021.3123830） &
+从单通道 LFMCW 合成等效单音正交 CW 的慢时间 I/Q；近距静止杂波转为慢时间 DC offset；用圆拟合 DCcal 校正 &
+与“隔离距离后对慢时间 I/Q 做圆拟合去 DC”概念最接近 \\
+Wang 等，Sensors 2020, 20(10):2999 &
+77\,GHz FMCW；先 range FFT/RTM 确定人体距离，再圆心动态跟踪校正 DC offset，最后扩展 DACM 解相位 &
+“先选距离门再圆心跟踪”流程同构 \\
+Mercuri 等，Sensors 2022, 22:9697 &
+FMCW 目标 range/angular bin 内静态反射造成 DC offset；比较 4 种 DC 校准方法，mmWave 下几何拟合最好 &
+DC 来自所选距离/角度单元；拟合对象是该 bin 的基带信号 \\
+Xiang 等，Sensors 2022, 22:7543 &
+range FFT 定位目标后，对所选目标 bin 的复星座做 NLLS 椭圆/圆拟合估计 DC 并移到原点 &
+“目标 bin 星座 + 拟合圆心”与本文相同的技术路线 \\
+Singh 等，PMC10383350（Remote Estimation of Blood Pressure Using Millimeter-Wave FMCW Radar） &
+AWR1243 双 FMCW 分别测胸与腕；range FFT 定 bin；最小二乘 DC 误差补偿后用相位求 PWV 与血压 &
+已有“FMCW 定位 + 腕部 + DC 补偿 + 相位 + 血压”的组合 \\
+专利 CN118986296A（检索摘要） &
+FMCW 毫米波脉搏波提取；每帧 chirp range FFT 定距离门取相位；最小二乘 + 梯度下降圆动态跟踪去 DC；DACM + TVF-EMD 重构 &
+覆盖“距离门 $\to$ 圆跟踪去 DC $\to$ 脉搏波”完整链 \\
+《雷达学报》2025，DOI 10.12000/JR24151 &
+阐述理想复数轨迹是绕 DC 圆心的圆弧；目标跨距离门导致幅度调制时星座变实心圆；提出距离抽头重构 &
+圆弧/实心圆现象与距离门处理已有理论分析 \\
+Vysotskaya 等，IEEE J-ERM 2026 &
+FMCW 血压位移提取采用动量引导自适应圆拟合 DC 校准；指出目标运动远小于波长时圆拟合病态，用时间平滑稳定 &
+与短弧拟合病态、血压应用方向直接相关 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{对“原始 I/Q”一词的澄清}
+
+文献中“直接对 raw I/Q 做直流/圆拟合”需要区分三种含义：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{CW 雷达的 raw I/Q}：单频连续波雷达没有 fast-time/距离 FFT，正交解调输出本身就是慢时间复序列，
+        静态反射直接表现为复平面上的 DC 偏移，因此可以在 raw I/Q 上拟合圆；
+  \item \textbf{FMCW 在 FFT 前做均值相消/AC 耦合}：有些论文在重排后先减去 I/Q 均值再做 range FFT，
+        这主要是去掉接收机/ADC 的固定直流偏置，不是几何圆拟合；它不能替代每个距离门内由桌面、
+        支架等造成的静态杂波（后者在 range FFT 后才表现为该 bin 的常量矢量）；
+  \item \textbf{FMCW 选距离门后的慢时间 I/Q}：更多文献所说的“I/Q 星座”其实是
+        目标距离门（或角度单元）的慢时间复信号，而不是未做 FFT 的 256 点快时间 ADC 矩阵。
+\end{enumerate}
+
+因此，正确说法是：\textbf{把“range-FFT 辅助的圆拟合”说成“首次提出的全新原理”并不可靠}；
+公开文献中已有等效或非常接近的工作。本项目可以主张的增量更可能在：
+特定腕部桡动脉脉搏测量场景（约 25--29\,cm、77\,GHz IWR1843 3TX$\times$4RX 12 虚拟通道）、
+候选窗 + 心率带 SNR 选门、12 通道质量筛选与融合、短弧稳健拟合策略，以及后续的血压建模与实验验证；
+“range-FFT 后拟合”应作为采用并适配的预处理路线来引用，而不是主要创新点。
+正式投稿前还需要在 IEEE Xplore/CNKI/专利库做完整查新，并核对最接近文献的全文，避免误述。
+
+\section{当前结论与待决策项}
+\label{sec:log04-decisions}
+
+\subsection{已经确定的结论}
+
+\begin{enumerate}[leftmargin=2em]
+  \item 开头丢弃整帧是整数个 chirp（24 的倍数），下一帧从 TX0 重新开始，不会乱序；
+        \code{chirp \% 3} 是 3 个 chirp 配置（TX0/TX1/TX2）交错循环 8 次的结果。
+  \item SNR 是在逐 chirp 2\,kHz 解缠、转位移、按帧平均到 250\,Hz、线性去趋势后的 Welch PSD 上计算，
+        不在带通滤波后的序列上；$0.7$--$2.0$\,Hz 的离散频率步长 0.122\,Hz。
+  \item 25\,cm 摆位对应的 bin 1--6 中，平均 SNR 在 bin 4 最大；10 文件峰值分布为
+        bin 3:3、bin 4:6、bin 5:1，边界 bin 1/6 均为 0。此前“边界峰”是 15\,cm 窗截断造成。
+  \item 原始 ADC 点云看不到圆弧的原因是多距离门拍频叠加、多强反射、原始 DC 偏移较小等，
+        不是 IIQQ 读取/解包错误；range-bin 星座图才适合讨论圆弧与椭圆拟合。
+  \item range-bin 星座图形态差异大：\code{hqb\_11} 有清晰大弧；\code{person7\_1} 是平行细带 + 密团；
+        \code{6（桌上血压）\_0} 是长线 + 密团；\code{xy\_0} 是大范围乱回环；\code{yjh\_14} 是小团。
+        原因包括点团相对 DC 很小（短弧）、运动摆速不均（密团 + 细线）、圆心漂移与半径变化
+        （多散射体/幅度调制/多径），以及 SNR 指标不刻画几何形状。
+  \item 公开文献已有多个“range bin/慢时间 I/Q + 圆/椭圆拟合去 DC”的工作；
+        本文不应宣称该大框架是全新方法，应调整创新点表述。
+\end{enumerate}
+
+\subsection{需要用户确认后再推进的事项}
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{实际测距到底是不是 25\,cm？} 目前 bin 4（29.3\,cm）/bin 5（36.6\,cm）
+        常被选中，且 25\,cm 摆位与 bin 3--4 相符；请确认当时腕部-雷达距离与是否使用了固定支架。
+  \item \textbf{0.73\,Hz 频带边界问题}：8 文件中 5 个峰值落在 0.7--2.0\,Hz 的最低格
+        0.732\,Hz（44\,bpm），可能包含呼吸谐波/低频漂移裙边。需要决定是提高频带下界
+        （如 0.8 或 0.9\,Hz）、要求峰值不能在频带边界，还是先加入呼吸谐波检查；
+        目前代码尚未改。
+  \item \textbf{椭圆/圆拟合怎么做}：整段 25\,s 内圆心漂移可达点团同量级（漂移/点团 0.49--1.65），
+        直接全段单圆拟合很可能被漂移污染。需要先定时间窗长度、稳定段筛选或动态圆心跟踪；
+        可先用时间着色图/分窗诊断看哪些段真正一致，再决定拟合策略与质量门控。
+  \item \textbf{论文创新点重新定位}：是否把 range-FFT 辅助圆拟合改写成“采用已有路线”，
+        把主要贡献放到腕部系统、选门/通道质量筛选、短弧拟合和血压模型与实验；
+        同时安排正式查新与最接近文献全文核对。
+  \item \textbf{是否把选门规则固化进 \file{demo.py}}：目前 \file{demo.py} 仍是最大功率；
+        尚未改成 25\,cm 窗内 SNR 规则，等上述频带问题确认后再改。
+  \item \textbf{参考与采集}：同步 PPG/压电参考、提升带宽到 512 点等仍是从前留下的待办，
+        本篇没有新进展。
+\end{enumerate}
+
+\subsection{建议的下一步顺序（待确认）}
+
+\begin{enumerate}[leftmargin=2em]
+  \item 先决定频带下界/峰值边界规则，明确心率峰判定；
+  \item 对 8 个文件的星座图做时间着色与分窗诊断，观察圆心漂移和稳定段；
+  \item 在稳定段上再尝试椭圆/圆拟合（可比较 RANSAC、Taubin、代数拟合等），
+        并评估拟合质量与后续脉搏波形/血压指标是否改善；
+  \item 论文表述按查新结果重写，避免把已有方法当首创；
+  \item 用更大样本（30--50 文件、分受试者）复核选门与拟合策略。
+\end{enumerate}
+
+\section{本阶段文件与复现}
+\label{sec:log04-files}
+
+\begin{table}[H]
+\centering
+\caption{日志 04 相关的代码与输出文件}
+\label{tab:log04-files}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+文件 / 目录 & 作用 \\
+\midrule
+\file{rebuild/iq\_constellation.py} & 两类 IQ 图脚本；新增每通道几何诊断（点团/DC、弧张角、幅度CV、半径CV、圆心漂移）并写入 \file{info.json}/\file{summary.json} \\
+\file{rebuild/outputs/iq\_constellation/} & 首轮 3 文件（15\,cm 窗，bin 1--4）的原始点云与星座图、info.json、summary.json \\
+\file{rebuild/outputs/iq\_constellation\_25cm/} & 8 新文件（25\,cm 窗，bin 1--6）的原始点云、星座图与 summary.json（含逐通道诊断） \\
+\file{日志/assets/log04\_*.png} & 本篇引用的 6 张图（原始点云、4 个代表性星座图、bin 1--6 统计） \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+复现命令（项目根目录）：
+\begin{verbatim}
+.venv/Scripts/python.exe rebuild/iq_constellation.py \
+    --n 3 --seed 0 --center-cm 15
+.venv/Scripts/python.exe rebuild/iq_constellation.py \
+    --n 8 --seed 1 --center-cm 25 --half-width 3 \
+    --out-dir rebuild/outputs/iq_constellation_25cm
+\end{verbatim}
+
+其中 \code{--center-cm 25 --half-width 3} 得到候选 bin 1--6（中心 bin 3，左右各 3 格，
+排除 bin 0）；\code{--frames 0} 使用全部有效帧；\code{--chirp-method phase} 为默认。
+脚本不做圆/椭圆拟合、不做 DC 消除，仅作可视化与几何诊断。
