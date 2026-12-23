@@ -4,7 +4,7 @@
     y(t)       : 去线性趋势后的慢时间位移（µm，250 Hz）
     P(f_k)     : Welch PSD（nperseg=2048，Δf=0.12207 Hz，µm²/Hz）
     B = [f_L,f_U]  : 心率带（同时算 0.7–2.0 与 0.8–2.0 两档）
-    HF = [5,30] Hz : 高频噪声参考带
+    HF = [hf_lo, hf_hi] Hz : 高频白噪底参考带（默认 30–100 Hz；可传 --hf-lo 5 --hf-hi 30 复现旧版）
     N_hat = median_{f in HF} P(f)                 高频底噪估计
     A_B   = mean_{f in B} P(f)                    带内平均 PSD（含底噪）
     rho_B = max(A_B - N_hat, 0) / N_hat           去底噪后的带内 SNR（线性，选门用）
@@ -46,7 +46,7 @@ plt.rcParams["axes.unicode_minus"] = False
 
 EPS = 1e-12
 BANDS = {"7": (0.7, 2.0), "8": (0.8, 2.0)}
-HF_BAND = (5.0, 30.0)
+HF_BAND = (30.0, 100.0)     # 白噪底参考带（默认 30–100 Hz，平台段；可在 main 用 --hf-lo/--hf-hi 覆盖）
 
 RULES = ["power", "raw7", "raw8", "peak_hf", "ratio7", "ratio8", "rho7", "rho8"]
 RULE_KEY = {
@@ -144,15 +144,17 @@ def argmax_idx(metrics: list[dict], rule: str) -> int:
     return int(np.argmax(vals))
 
 
-def simulated_white_noise(n_real: int = 300, n: int = 6250, seed: int = 0) -> dict:
+def simulated_white_noise(n_real: int = 300, n: int = 6250, seed: int = 0,
+                          floor_band: tuple[float, float] | None = None) -> dict:
     """纯白噪声下 peak/median 与 mean/median 的偏置参考。"""
+    band = floor_band or HF_BAND
     rng = np.random.default_rng(seed)
     peak_db, mean_db, rho_db = [], [], []
     for _ in range(n_real):
         y = signal.detrend(rng.standard_normal(n))
         f, P = signal.welch(y, fs=cfg.FRAME_RATE, nperseg=2048, detrend=False)
         b = (f >= 0.7) & (f <= 2.0)
-        ref = (f >= 5.0) & (f <= 30.0)
+        ref = (f >= band[0]) & (f <= band[1])
         med = float(np.median(P[ref]))
         peak_db.append(db(float(P[b].max()) / med))
         mean = float(np.mean(P[b]))
@@ -229,7 +231,8 @@ def make_plots(summary: dict, out_dir: Path):
         patch.set_facecolor("#9ecae1")
     axes[0].axhline(0, color="k", lw=0.7, ls="--")
     axes[0].set_ylabel("相对文件均值的底噪 (dB)")
-    axes[0].set_title("同一文件内各 bin 的 5–30 Hz 底噪差异")
+    hf = summary["config"].get("hf_band", [5.0, 30.0])
+    axes[0].set_title(f"同一文件内各 bin 的 {hf[0]:.0f}–{hf[1]:.0f} Hz 底噪差异")
     axes[0].grid(axis="y", alpha=0.3)
 
     snr_bins = [summary["per_bin"][str(b)]["mean_snr8_db"] for b in bins]
@@ -253,8 +256,14 @@ def main():
     ap.add_argument("--n", type=int, default=10)
     ap.add_argument("--seed", type=int, default=2)
     ap.add_argument("--frames", type=int, default=0)
+    ap.add_argument("--hf-lo", type=float, default=30.0, help="白噪底参考带下界 Hz（默认 30）")
+    ap.add_argument("--hf-hi", type=float, default=100.0, help="白噪底参考带上界 Hz（默认 100）")
     ap.add_argument("--out-dir", type=str, default="rebuild/outputs/floor_subtract_study")
     args = ap.parse_args()
+
+    global HF_BAND
+    HF_BAND = (float(args.hf_lo), float(args.hf_hi))
+    print(f"白噪底参考带: {HF_BAND[0]:.0f}–{HF_BAND[1]:.0f} Hz")
 
     t0 = time.time()
     files = sorted(Path(p) for p in glob.glob(str(cfg.DATA_DIR / "*.bin")))
@@ -378,10 +387,11 @@ def main():
         within_std.append(float(a.std()))
         adj_diffs.extend(np.abs(np.diff(a)).tolist())
 
-    noise_sim = simulated_white_noise()
+    noise_sim = simulated_white_noise(floor_band=HF_BAND)
     summary = {
         "config": {"n_files": len(metas), "seed": args.seed, "center_cm": args.center_cm,
                    "bins": bins, "nperseg": 2048, "delta_f": float(250.0 / 2048),
+                   "hf_band": [float(HF_BAND[0]), float(HF_BAND[1])],
                    "frames_mode": "all", "files": [m["file"] for m in metas]},
         "rules_order": RULES,
         "rule_names": RULE_NICE,

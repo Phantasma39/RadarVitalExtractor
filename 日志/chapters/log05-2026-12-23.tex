@@ -1,5 +1,5 @@
 % =====================================================================
-%  日志 05 —— 2026-12-23
+%  日志 05 —— 2026-12-23（已更新：白噪底参考带由 5–30 Hz 改为 30–100 Hz）
 %  带内去底噪 SNR 的数学定义与选门对比实验
 % =====================================================================
 \chapter{日志 05（2026-12-23）：带内去底噪 SNR 的数学定义与选门对比}
@@ -21,15 +21,28 @@
         会系统性地给出正的 dB 值；而且只看一个频点，容易选中单点毛刺大的 bin。
 \end{enumerate}
 
-自然的改法是“带内平均能量 / 高频底噪中位数”。但此前有一个疑问：
-只选能量大的 bin，相邻 bin 的底噪是否差不多，能否不除底噪？
-用 8 个文件检查后，答案是否定的：同一文件各候选 bin 的 5--30\,Hz 中位 PSD 极差中位数
-7.24\,dB（最大 13.4\,dB），相邻 bin 差中位数 3.72\,dB。因此本日志做三件事：
+自然的改法是“带内平均能量 / 高频底噪中位数”。但此前有两个疑问：
+一是只选能量大的 bin，相邻 bin 的底噪是否差不多、能否不除底噪？
+二是“高频底噪”该取哪一段？
+用数据检查的结果都是否定的/需要修正：
+
+\begin{itemize}[leftmargin=1.5em]
+  \item 同一文件各候选 bin 的底噪并不相同（旧估计下极差中位数约 7--9\,dB，
+        相邻 bin 差约 3\,dB），所以必须逐 bin 归一化；
+  \item 初版本日志取 $\mathrm{HF}=[5,30]$\,Hz 做底噪，但在把 PSD 改成\textbf{线性坐标}
+        重新核对后发现：5--30\,Hz 并不平，从 5\,Hz 到 30\,Hz 下降约 15\,dB，
+        40--100\,Hz 附近才是真正的白噪平台（约为 5--30\,Hz 中位数的 0.24 倍）。
+        因此把参考带更正为 $\mathrm{HF}=[30,100]$\,Hz，并重跑了同一批 10 个文件。
+\end{itemize}
+
+本日志记录的是\textbf{更正后（HF = 30--100\,Hz）}的完整定义、规则和实验结果；
+初版 5--30\,Hz 的数值作为对照保留。具体做四件事：
 
 \begin{enumerate}[leftmargin=2em]
   \item 把“底噪估计、扣底噪、带内平均、SNR 定义”写成明确公式；
+  \item 说明白噪底参考带如何核对与更正（5--30 为什么不行、30--100 为什么可以）；
   \item 定义选门规则、跨通道聚合和 hold-out 评估指标；
-  \item 在独立随机抽样的 10 个文件上跑一轮对比实验，给出结果与局限。
+  \item 在独立随机抽样的 10 个文件上给出更正后的结果、与初版的对比及局限。
 \end{enumerate}
 
 \section{数学定义}
@@ -53,7 +66,7 @@
 其平方根就是该频带内的 RMS 位移（$\mu$m）。注意：PSD 的单位是“每 Hz”，
 所以比较频带时应当用\textbf{带内平均 PSD}，而不是把不同宽度的带内求和直接比较。
 
-\subsection{心率带、高频参考带与频点数量}
+\subsection{心率带与白噪底参考带}
 
 本文同时比较两个心率带：
 \begin{align}
@@ -61,11 +74,60 @@
   B_8&=[0.8,2.0]\ \text{Hz}: && f_n=0.854,\ 0.976,\ \ldots,\ 1.953\ \text{Hz},\quad M_8=10\text{ 格}.
 \end{align}
 取 $0.8$\,Hz 是为了避开 0.7--0.8\,Hz 的低频裙边，代价是无法覆盖低于约 48\,bpm 的心率；
-本实验两种都算，作为对照。高频底噪参考带取
+本实验两种都算，作为对照。白噪底参考带取
 \[
-  \mathrm{HF}=[5,30]\ \text{Hz}:\qquad
-  n=41,\ldots,245,\quad M_{\rm HF}=205\text{ 格}.
+  \mathrm{HF}=[30,100]\ \text{Hz}:\qquad
+  f_n=30.03,\ldots,99.98\ \text{Hz},\quad n=246,\ldots,819,\quad M_{\rm HF}=574\text{ 格}.
 \]
+下面先把“为什么用 30--100 而不是 5--30”的核对过程说清楚。
+
+\subsection[白噪底参考带的核对：为什么从 5-30 改为 30-100 Hz]{白噪底参考带的核对：为什么从 5--30 改为 30--100\,Hz}
+
+“白噪声”指的是每个频率上的功率密度都相同，因此在线性坐标下真正的噪声底应该是一条
+\textbf{水平线}，不随频率变化。噪声底之所以能用一个常数表示，靠的就是这一点；
+在 dB 坐标里斜率小的斜坡看上去也像“平”，初版就是被这一点误导了。
+
+把 10 个文件、每个文件选中 bin 的 PSD 按通道归一化后取中位数，再用线性坐标检查，
+得到相对“旧底噪（5--30\,Hz 中位数）”的倍数（表~\ref{tab:log05-flat}、图~\ref{fig:log05-linear}）：
+
+\begin{table}[H]
+\centering
+\caption{选中 bin 的 PSD 相对 5--30\,Hz 中位数（旧底噪估值）的倍数：线性坐标核对}
+\label{tab:log05-flat}
+\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+频率 (Hz) & 5 & 8 & 10 & 15 & 20 & 30 & 40--100 \\
+\midrule
+PSD $\div$ 旧底噪 & 10.7 & 4.7 & 4.1 & 1.7 & 0.77 & 0.32 & 0.24（平台） \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{assets/log05_psd_linear_check.png}
+  \caption{线性坐标核对（10 个文件选中 bin，12 通道中位数；红线为中位数，阴影为 25--75\% 分位）。
+  左 0--10\,Hz 能量集中在低频；中 5--30\,Hz 仍在下降约 15\,dB，不是平台；
+  右 25--125\,Hz 显示 30\,Hz 以上才接近白噪平台（约 0.24 倍旧底噪）。}
+  \label{fig:log05-linear}
+\end{figure}
+
+结论与处理：
+\begin{itemize}[leftmargin=1.5em]
+  \item 5--30\,Hz 整段是下坡：5\,Hz 处是旧底噪的 10.7 倍，30\,Hz 处只有 0.32 倍。
+        它实际上是旧底噪估值的“斜坡中段”，并不是白噪声底；
+        旧底噪（5--30 中位数）比真正的白噪平台（约 0.24 倍）高约 4 倍、约 6.2\,dB。
+  \item 因此所有以旧底噪 $\widehat N$ 为分母的指标被整体压低约 6\,dB；
+        改成 30--100\,Hz 白噪平台后，同一批数据各规则的 SNR 数值都合理抬高约 6\,dB，
+        相对排序基本不变（见第~\ref{sec:log05-results} 节）。
+  \item 5--15\,Hz 的“多出来”的能量不属于白噪声：主要是残余体动/手抖、
+        脉搏高次谐波和 1/$f$ 相位噪声尾巴等\textbf{有色}成分。
+        它们既不能用常数白噪底扣掉，也不是本阶段选门要处理的对象；
+        后续的去直流/动态圆心跟踪及其他慢变干扰抑制才负责这类成分。
+  \item 因此本日志下文统一取 $\mathrm{HF}=[30,100]$\,Hz；
+        初版 $\mathrm{HF}=[5,30]$\,Hz 的结果保留为对照（命令行用 \code{--hf-lo} 与 \code{--hf-hi} 设为 5 和 30 可复现）。
+\end{itemize}
 
 \subsection{带内平均 PSD 与底噪估计}
 
@@ -75,15 +137,17 @@
   \widehat N=\operatorname{median}_{f_n\in\mathrm{HF}}P(f_n).
   \label{eq:log05-A-N}
 \end{equation}
-这里 $\widehat N$ 同时是“高频底噪的每 Hz 水平”。用中位数而不是均值的原因：
+这里 $\widehat N$ 是“白噪平台的每 Hz 水平”。用中位数而不是均值的原因：
 \begin{itemize}[leftmargin=1.5em]
-  \item 5--30\,Hz 内可能有脉搏的高次谐波、单个频点的窄带干扰或滤波瞬态；
+  \item 30--100\,Hz 内可能有单频干扰、机械共振或个别离群频点；
         中位数对少量离群频点不敏感；
   \item 均值会把少量高值拉高，从而低估 SNR；中位数更接近“典型底噪水平”。
 \end{itemize}
-隐含假设：\textbf{噪声在 5--30\,Hz 的典型水平可以代表心率带内的白噪声底}。
-若噪声是强 1/$f$ 型有色噪声（例如呼吸低频裙边大量延伸进 0.7--2\,Hz），
-$\widehat N$ 会低估带内噪声，导致 SNR 偏高；这一点在局限中讨论。
+隐含假设：\textbf{30--100\,Hz 白噪平台的水平可以代表心率带内叠加的白噪声底}。
+注意这个假设只针对白噪声那一层；心率带内若混有低频有色噪声（呼吸裙边、1/$f$ 等），
+扣除一个常数 $\widehat N$ 并不能消掉它们——所以这里算出的 SNR 是
+“相对于白噪平台”的突出度，不是相对于“全部干扰”的总 SNR。
+这正是后面做去直流/慢变干扰抑制的原因。
 
 \subsection{扣除底噪后的带内能量与 SNR}
 
@@ -101,7 +165,7 @@ $\rho_B$ 是线性域中“带内平均信号功率 / 每 Hz 噪声底”的无�
   \qquad \varepsilon=10^{-12},
   \label{eq:log05-snr-ex}
 \end{equation}
-其中 $\varepsilon$ 只用于避免 $\log 0$（此时显示为 $-120$\,dB；所有实际选中的强 bin 都在 15--30\,dB 以上）。
+其中 $\varepsilon$ 只用于避免 $\log 0$（此时显示为 $-120$\,dB；实际选中的强 bin 都在 18\,dB 以上）。
 当 $A_B\gg\widehat N$ 时，
 \[
   \rho_B \approx \frac{A_B}{\widehat N}-1
@@ -143,28 +207,28 @@ $\rho_B$ 是线性域中“带内平均信号功率 / 每 Hz 噪声底”的无�
 \subsection{纯噪声下最大值与均值的偏置检查}
 
 为了确认“扣底噪”和“不取 max”的必要性，做纯白噪声数值实验：
-$300$ 次、每次 $6250$ 点高斯白噪声，相同 Welch 参数，计算
+$300$ 次、每次 $6250$ 点高斯白噪声，Welch 参数与上文相同（$\mathrm{HF}=[30,100]$\,Hz），计算
 $\mathrm{SNR}^{\rm peak}$ 与 $\mathrm{SNR}^{\rm ratio}$：
 
 \begin{table}[H]
 \centering
-\caption{纯白噪声下两种统计量的偏置（300 次，6250 点，nperseg=2048）}
+\caption{纯白噪声下两种统计量的偏置（300 次，6250 点，nperseg=2048，HF=[30,100]\,Hz）}
 \label{tab:log05-noise-sim}
 \small
 \begin{tabular}{@{}lcc@{}}
 \toprule
 统计量 & 均值 & 95\% 分位 \\
 \midrule
-$\max P_B/\widehat N$ & 2.64\,dB & 4.43\,dB \\
-$\bar P_B/\widehat N$ & 0.23\,dB & 1.61\,dB \\
+$\max P_B/\widehat N$ & 2.64\,dB & 4.46\,dB \\
+$\bar P_B/\widehat N$ & 0.24\,dB & 1.50\,dB \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-在纯噪声里根本没有脉搏，但“峰值/底噪”平均仍给出 2.64\,dB、95\% 分位可达 4.43\,dB 的假优势；
-而“均值/底噪”均值只有 0.23\,dB。这说明旧指标的高值有一部分是“取最大值”带来的，
-不是带内有能量。$\mathrm{SNR}^{\rm ratio}$ 的 0.23\,dB 剩余偏置来自 Welch 相关与中位数/均值统计的有限样本差，
-可通过扣底噪 $\rho_B$（纯噪声时大多数窗被截断为 0）进一步消除。
+在纯噪声里根本没有脉搏，但“峰值/底噪”平均仍给出 2.64\,dB、95\% 分位可达 4.46\,dB 的假优势；
+而“均值/底噪”均值只有 0.24\,dB。这说明旧指标的高值有一部分是“取最大值”带来的，
+不是带内有能量。$\mathrm{SNR}^{\rm ratio}$ 的 0.24\,dB 剩余偏置来自 Welch 有限样本中
+中位数与均值的统计差，可通过扣底噪 $\rho_B$（纯噪声时大多数窗被截断为 0）进一步消除。
 
 \subsection{跨通道聚合与选门}
 
@@ -190,7 +254,7 @@ $M_{b,k}\in\{\rho_B,\mathrm{SNR}^{\rm ex}_B,A_B^{\rm dB},\ldots\}$。
 \end{itemize}
 评估指标（均在未参与选门的那一半计算）：
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{主指标}：hold-out 的 $\mathrm{SNR}^{\rm ex}_{B_8}$（去掉底噪的带内 SNR，0.8--2.0\,Hz）；
+  \item \textbf{主指标}：hold-out 的 $\mathrm{SNR}^{\rm ex}_{B_8}$（去底噪的带内 SNR，0.8--2.0\,Hz）；
   \item \textbf{次指标 1}：hold-out 的 $\mathrm{SNR}^{\rm peak}_{B_7}$（旧峰值指标，作对照）；
   \item \textbf{次指标 2}：hold-out 的自相关周期峰（0.7--2.0\,Hz 带通位移，lag 0.4--1.5\,s 内归一化自相关最大值）；
   \item 另记 hold-out 的最大功率绝对 dB 作为诊断，不参与主排序。
@@ -217,6 +281,8 @@ hold-out 验证，不是用同一段数据自选自评；但主指标与选门�
   \item chirp 合成：\code{phase} 模式（逐 chirp 解缠后按帧平均，默认值）；
   \item 候选窗：\code{--center-cm 25 --half-width 3} $\Rightarrow$ bin $1,\ldots,6$
         （距离约 7.3--43.9\,cm）；
+  \item 白噪底参考带：$\mathrm{HF}=[30,100]$\,Hz（\code{--hf-lo 30 --hf-hi 100}，默认值）；
+        初版 $\mathrm{HF}=[5,30]$\,Hz 的结果另存作对照；
   \item PSD：\code{nperseg=2048}、Hann 窗、50\% 重叠；每个 bin 的 12 通道先各自算指标，再取中位数；
   \item 对比规则（8 种）：
         \begin{enumerate}[leftmargin=1.5em]
@@ -229,15 +295,17 @@ hold-out 验证，不是用同一段数据自选自评；但主指标与选门�
 \end{itemize}
 
 \section{实验结果}
+\label{sec:log05-results}
 
 \subsection{规则对比}
 
 表~\ref{tab:log05-rules} 是 8 种规则的双向 hold-out 汇总（每规则 20 次评估）；
 选择规则本身在表中用简称表示。图~\ref{fig:log05-rules} 给出主指标、周期性和稳定性的直观对比。
+这是\textbf{HF=30--100\,Hz} 更正后重跑的结果。
 
 \begin{table}[H]
 \centering
-\caption{10 个随机文件（seed=2）的 hold-out 结果。主指标为去底噪 SNR（0.8--2.0\,Hz）}
+\caption{10 个随机文件（seed=2，HF=30--100\,Hz）的 hold-out 结果。主指标为去底噪 SNR（0.8--2.0\,Hz）}
 \label{tab:log05-rules}
 \footnotesize
 \setlength{\tabcolsep}{2.4pt}
@@ -246,16 +314,16 @@ hold-out 验证，不是用同一段数据自选自评；但主指标与选门�
 \toprule
 选门规则 & $\mathrm{SNR}^{\rm ex}_{8}$ (dB) & 旧峰值 (dB) & 自相关周期 & $\Delta$功率 (dB) & 胜/平/负 & 一致率 & 全窗选中 bin 分布 \\
 \midrule
-最大功率 (\code{power}) & 17.35 & 22.55 & 0.329 & 0.00 & 0/20/0 & 100\% & b6:8, b1:2 \\
-绝对带均值 0.7--2 (\code{raw7}) & 18.88 & 24.88 & 0.342 & +1.52 & 11/0/9 & 50\% & b5:7, b4:2, b3:1 \\
-绝对带均值 0.8--2 (\code{raw8}) & 18.91 & 24.89 & 0.342 & +1.56 & 11/0/9 & 60\% & b5:7, b4:2, b3:1 \\
-峰值/底噪 0.7--2 (\code{peak\_hf}) & 21.08 & 27.00 & 0.328 & +3.73 & 16/1/3 & 60\% & b3:3, b4:3, b5:2, b1:1, b2:1 \\
-均值/底噪 0.7--2 (\code{ratio7}) & 21.07 & 26.98 & 0.327 & +3.72 & 16/2/2 & 50\% & b3:5, b4:4, b5:1 \\
-均值/底噪 0.8--2 (\code{ratio8}) & 20.65 & 26.48 & 0.342 & +3.30 & 15/3/2 & 30\% & b3:5, b4:3, b5:1, b1:1 \\
-去底噪均值 0.7--2 (\code{rho7}) & 21.07 & 26.98 & 0.327 & +3.72 & 16/2/2 & 50\% & b3:5, b4:4, b5:1 \\
-去底噪均值 0.8--2 (\code{rho8}) & 20.65 & 26.48 & 0.342 & +3.30 & 15/3/2 & 30\% & b3:5, b4:3, b5:1, b1:1 \\
+最大功率 (\code{power}) & 21.92 & 26.99 & 0.329 & 0.00 & 0/20/0 & 100\% & b6:8, b1:2 \\
+绝对带均值 0.7--2 (\code{raw7}) & 25.10 & 30.96 & 0.342 & +3.18 & 13/0/7 & 50\% & b5:7, b4:2, b3:1 \\
+绝对带均值 0.8--2 (\code{raw8}) & 24.97 & 30.78 & 0.342 & +3.04 & 13/0/7 & 60\% & b5:7, b4:2, b3:1 \\
+峰值/底噪 0.7--2 (\code{peak\_hf}) & 27.62 & 33.45 & 0.325 & +5.70 & 19/1/0 & 70\% & b3:3, b4:3, b5:2, b1:1, b2:1 \\
+均值/底噪 0.7--2 (\code{ratio7}) & 27.44 & 33.37 & 0.334 & +5.52 & 19/1/0 & 60\% & b3:4, b4:5, b5:1 \\
+均值/底噪 0.8--2 (\code{ratio8}) & 27.31 & 33.23 & 0.330 & +5.39 & 19/1/0 & 50\% & b3:4, b4:5, b5:1 \\
+去底噪均值 0.7--2 (\code{rho7}) & 27.44 & 33.37 & 0.334 & +5.52 & 19/1/0 & 60\% & b3:4, b4:5, b5:1 \\
+去底噪均值 0.8--2 (\code{rho8}) & 27.31 & 33.23 & 0.330 & +5.39 & 19/1/0 & 50\% & b3:4, b4:5, b5:1 \\
 \midrule
-oracle（上限参考） & 22.14 & -- & -- & -- & -- & -- & -- \\
+oracle（上限参考） & 28.54 & -- & -- & -- & -- & -- & -- \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -263,47 +331,59 @@ oracle（上限参考） & 22.14 & -- & -- & -- & -- & -- & -- \\
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.84\textwidth]{assets/log05_rule_comparison.png}
-  \caption{8 种规则在 10 个文件上的双向 hold-out 结果：左为主指标（去底噪带内 SNR，0.8--2.0\,Hz），
-  中为自相关周期，右为 H1/H2 选 bin 一致率。}
+  \caption{8 种规则在 10 个文件上的双向 hold-out 结果（HF=30--100\,Hz）：
+  左为主指标（去底噪带内 SNR，0.8--2.0\,Hz），中为自相关周期，右为 H1/H2 选 bin 一致率。}
   \label{fig:log05-rules}
 \end{figure}
 
-从表中可以读出四点：
+\paragraph{与初版 5--30\,Hz 的对照。}
+初版（HF=5--30\,Hz，同批 10 文件、同 seed、同候选窗）对应的主指标为：
+最大功率 17.35、\code{raw7} 18.88、\code{raw8} 18.91、\code{peak\_hf} 21.08、
+\code{ratio7/rho7} 21.07、\code{ratio8/rho8} 20.65、oracle 22.14\,dB。
+换成 30--100\,Hz 后各规则整体抬高约 6\,dB（与“旧底噪估高约 6.2\,dB”的线性核对一致），
+排序与结论基本不变；选中 bin 方面 \code{rho7} 有 7/10 与初版相同，
+变化的是 \file{2\_7}（b3$\to$b4）、\file{8\_3}（b5$\to$b4）、\file{xy\_15}（b4$\to$b5），
+依然全部落在内部 bin 3--5；\code{rho8} 还把初版 \file{xy\_15} 贴边的 b1 改成了 b5。
+一致性略有提升：\code{rho7} 50\%$\to$60\%，\code{peak\_hf} 60\%$\to$70\%。
+
+从表~\ref{tab:log05-rules} 可以读出四点：
 
 \begin{enumerate}[leftmargin=2em]
-  \item \textbf{最大功率明显最差。} 它的 hold-out 去底噪 SNR 只有 17.35\,dB，
-        比所有基于 PSD 的规则低 3.3--3.7\,dB；且全窗 8/10 选到 b6（43.9\,cm），
-        正是窗右端，说明它仍偏好强静态反射或杂波，不是脉搏质量。
-  \item \textbf{不除底噪的绝对带均值不够。} \code{raw7}/\code{raw8} 只有 18.9\,dB，比功率基线仅高约 1.5\,dB；
-        而只要除以底噪（\code{ratio7}/\code{rho7}）就到 21.07\,dB，提升约 2.2\,dB；
-        与 \code{raw8} 相比 \code{rho8} 提升约 1.7\,dB。分母确实改变了排序，
+  \item \textbf{最大功率明显最差。} 它的 hold-out 去底噪 SNR 只有 21.92\,dB，
+        比所有基于 PSD 的规则低 3.0--5.7\,dB；且全窗 8/10 选到 b6（43.9\,cm）、2/10 选到 b1
+        （7.3\,cm），都贴在候选窗边界，说明它仍偏好强静态反射或杂波，不是脉搏质量。
+  \item \textbf{不除底噪的绝对带均值不够。} \code{raw7}/\code{raw8} 为 25.10/24.97\,dB，
+        比功率基线仅高约 3.1\,dB；而除以底噪（\code{ratio/rho}）就到 27.31--27.44\,dB，
+        再高约 2.3\,dB。\code{raw} 规则 7/10 选到 bin 5（绝对带均值最高，但底噪也最高），
         再次说明“相邻 bin 底噪差不多、不用除”不成立。
   \item \textbf{扣不扣 1 个底噪（\code{ratio} vs \code{rho}）在这批数据上不改变选门。}
-        对应的 \code{ratio7/rho7}、\code{ratio8/rho8} 选中 bin 完全一致；
+        对应的 \code{ratio7/rho7}、\code{ratio8/rho8} 选中 bin 完全一致（分布同为 b3:4, b4:5, b5:1）；
         因为候选窗内的强 bin 都远高于底噪（$A_B\gg\widehat N$），
         此时 $\rho_B=A_B/\widehat N-1$ 与 $A_B/\widehat N$ 是几乎单调相同的排序。
         但 $\rho_B$ 在低 SNR 时把“不到底噪”的 bin 统一截为 0，含义更清楚，建议保留。
   \item \textbf{峰值法与带均值法在这 10 个文件上基本持平，各有取舍。}
-        \code{peak\_hf} 的 hold-out 主指标 21.08\,dB，略高于 \code{rho8} 的 20.65\,dB（差 0.43\,dB）
-        和 \code{rho7} 的 21.07\,dB；但 \code{rho8} 的周期指标 0.342 高于旧峰值的 0.328，
-        并且 \code{rho8} 完全不依赖“带内单点最大值”，从统计定义上更稳。
-        另一方面，\code{rho8} 的半段一致率只有 30\%，低于 \code{peak\_hf} 的 60\%，
-        说明带均值在相邻 bin 分数接近时更容易翻动，稳定性并不理想。
+        \code{peak\_hf} 的 hold-out 主指标 27.62\,dB，略高于 \code{rho7} 的 27.44\,dB（差 0.18\,dB）
+        和 \code{rho8} 的 27.31\,dB（差 0.31\,dB）；但 \code{rho7/rho8} 的周期指标 0.334/0.330
+        高于旧峰值的 0.325，且带均值完全不依赖“带内单点最大值”，从统计定义上更稳
+        （纯噪声下旧法有 2.64\,dB 假优势，带均值只有 0.24\,dB）。
+        另一方面，\code{rho7} 的半段一致率 60\%（\code{rho8} 为 50\%），仍低于 \code{peak\_hf} 的 70\%，
+        说明带均值在相邻 bin 分数接近时更容易翻动。
         因此本轮结果不能宣称“去底噪带均值全面胜过旧峰值”，只能说明它：
         （a）明显优于功率与绝对带均值；（b）不取最大值，避免了边界峰与最大值偏置；
-        （c）周期指标略好；（d）但代价是稳定性下降，且仍需要结合周期性等指标。
+        （c）周期指标略好；（d）代价是稳定性仍稍低于峰值法，且需要结合周期性等指标。
 \end{enumerate}
 
 \subsection{各候选 bin 的底噪、带均值与 SNR}
 
 表~\ref{tab:log05-bins} 和图~\ref{fig:log05-bins} 给出 10 个文件在各候选 bin 上的全窗平均指标。
-表中 \code{floor} 是 $\widehat N$ 的 dB 值（绝对 PSD 水平，仅用于比较 bin 间底噪差异），
+表中 \code{floor} 是 $\widehat N$ 的 dB 值（30--100\,Hz 白噪平台水平，绝对 PSD 尺度，仅用于比较 bin 间底噪差异），
 \code{mean8} 是 $A_{B_8}$ 的 dB 值，\code{SNR8} 是 $\mathrm{SNR}^{\rm ex}_{B_8}$，
-\code{peak} 是旧峰值/底噪指标。
+\code{peak} 是旧峰值/底噪指标。注意 \code{floor}/\code{SNR}/\code{peak} 依赖 HF 频带，
+现在都是 30--100\,Hz 的结果；\code{mean8}/\code{power} 与底噪频带无关，数值与初版相同。
 
 \begin{table}[H]
 \centering
-\caption{10 个文件在候选 bin 上的全窗平均指标（dB，另加周期）}
+\caption{10 个文件在候选 bin 上的全窗平均指标（HF=30--100\,Hz；dB，另加周期）}
 \label{tab:log05-bins}
 \footnotesize
 \setlength{\tabcolsep}{2.4pt}
@@ -312,12 +392,12 @@ oracle（上限参考） & 22.14 & -- & -- & -- & -- & -- & -- \\
 \toprule
 bin & 距离 & floor & mean8 & SNR8 & SNR7 & peak & power & 周期 \\
 \midrule
-1 & 7.3\,cm  & $-10.75$ & 6.89 & 16.98 & 17.71 & 22.89 & 82.22 & 0.298 \\
-2 & 14.6\,cm & $-13.12$ & 3.52 & 15.79 & 16.26 & 20.56 & 80.07 & 0.304 \\
-3 & 22.0\,cm & $-13.98$ & 7.12 & \textbf{19.95} & \textbf{20.50} & \textbf{24.93} & 78.95 & 0.303 \\
-4 & 29.3\,cm & $-10.13$ & 10.21 & 19.56 & 20.31 & 25.78 & 79.25 & 0.304 \\
-5 & 36.6\,cm & $-5.92$ & \textbf{12.56} & 17.70 & 18.58 & 24.07 & 74.01 & 0.303 \\
-6 & 43.9\,cm & $-13.46$ & 4.68 & 16.93 & 17.44 & 22.01 & 81.67 & 0.294 \\
+1 & 7.3\,cm  & $-15.33$ & 6.89 & 21.78 & 22.56 & 27.62 & 82.22 & 0.298 \\
+2 & 14.6\,cm & $-16.61$ & 3.52 & 19.49 & 19.98 & 24.29 & 80.07 & 0.304 \\
+3 & 22.0\,cm & $-18.61$ & 7.12 & 24.63 & 25.20 & 29.53 & 78.95 & 0.303 \\
+4 & 29.3\,cm & $-16.82$ & 10.21 & \textbf{25.95} & \textbf{26.61} & \textbf{31.81} & 79.25 & 0.304 \\
+5 & 36.6\,cm & $-11.73$ & \textbf{12.56} & 23.52 & 24.30 & 29.63 & 74.01 & 0.303 \\
+6 & 43.9\,cm & $-17.83$ & 4.68 & 21.31 & 21.79 & 26.33 & 81.67 & 0.294 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -325,7 +405,7 @@ bin & 距离 & floor & mean8 & SNR8 & SNR7 & peak & power & 周期 \\
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.98\textwidth]{assets/log05_bin_floor_snr.png}
-  \caption{左：同一文件内各 bin 的 5--30\,Hz 底噪相对文件均值的分布（10 个文件，箱线图），
+  \caption{左：同一文件内各 bin 的 30--100\,Hz 底噪相对文件均值的分布（10 个文件，箱线图），
   可见 bin 间差数 dB 是常态；右：各候选 bin 的全窗平均去底噪 SNR8。}
   \label{fig:log05-bins}
 \end{figure}
@@ -333,65 +413,70 @@ bin & 距离 & floor & mean8 & SNR8 & SNR7 & peak & power & 周期 \\
 最重要的对照是 \textbf{bin 5}：
 
 \begin{itemize}[leftmargin=1.5em]
-  \item 它的绝对带均值 \code{mean8}=12.56\,dB 最高，因此所有“不除底噪”的规则
-        （\code{raw7/raw8}）在 10 个文件中有 7 个选它；
-  \item 但它的底噪 \code{floor}=$-5.92$\,dB 也是六个 bin 中最高的（最吵），
-        扣掉底噪后 \code{SNR8}=17.70\,dB，仅排第 4；
-        bin 3/4 的 \code{SNR8}=19.95/19.56\,dB 反而最好；
+  \item 它的绝对带均值 \code{mean8}=12.56\,dB 仍是六个 bin 中最高的，因此“不除底噪”的
+        \code{raw7/raw8} 在 10 个文件中有 7 个选它；
+  \item 但它的底噪 \code{floor}=$-11.73$\,dB 也是六个 bin 中\textbf{最高}的（最吵），
+        扣掉底噪后 \code{SNR8}=23.52\,dB，低于 bin 4 的 25.95\,dB 和 bin 3 的 24.63\,dB；
+        全窗 SNR8 排序为：bin 4 $>$ bin 3 $>$ bin 5 $>$ bin 1 $>$ bin 6 $>$ bin 2；
   \item 这正是一个“绝对能量高但带内信号比例低”的例子：
         如果只用绝对带能量，会把高底噪 bin 误当成强脉搏 bin。
 \end{itemize}
 
 \paragraph{底噪差异统计。}
-本轮 10 个文件里：
+本轮 10 个文件里（HF=30--100\,Hz）：
 \begin{itemize}[leftmargin=1.5em]
-  \item 同一文件跨 6 个 bin 的 \code{floor} 极差：中位数 9.21\,dB，最大 15.59\,dB；
-        文件内跨 bin 标准差：中位数 3.50\,dB，最大 5.23\,dB；
-  \item 相邻 bin 的底噪差：中位数 3.76\,dB，90\% 分位 9.14\,dB，最大 13.36\,dB。
+  \item 同一文件跨 6 个 bin 的 \code{floor} 极差：中位数 8.27\,dB，最大 10.89\,dB；
+        文件内跨 bin 标准差：中位数 2.91\,dB，最大 3.76\,dB；
+  \item 相邻 bin 的底噪差：中位数 2.74\,dB，90\% 分位 7.76\,dB，最大 10.39\,dB。
 \end{itemize}
-与上一轮 8 个文件的 7.24/3.72\,dB 一致。位移域的底噪不是单纯接收机热噪声，
-而是相位噪声折算到位移（$\sigma_d\propto \sigma_{\rm complex}/|A|$）；
-各 bin 回波幅度不同、多径与距离旁瓣不同，就会造成这种 bin 间底噪差。
+初版（5--30\,Hz）对应数值为 9.21\,dB 极差、3.76\,dB 相邻差，趋势一致。
+位移域的底噪不是单纯接收机热噪声，而是相位噪声折算到位移
+（$\sigma_d\propto \sigma_{\rm complex}/|A|$）；各 bin 回波幅度不同、多径与距离旁瓣不同，
+就会造成这种 bin 间底噪差，所以逐 bin 归一化不能省。
 
-\subsection[0.73 Hz 边界问题是否解决？]{0.73\,Hz 边界问题是否解决？}
+\subsection[0.73 Hz 边界问题与选门的关系]{0.73\,Hz 边界问题与选门的关系}
 
-并没有。统计全窗选中 bin 的旧峰值频率：
+初版日志担心“0.7--2\,Hz 内最大值落在 0.73\,Hz 边界格”。改用以带内平均为核心的
+$\rho_B$ 指标后，\textbf{选门本身已不再取带内最大值}，因此峰值落在哪一格不再影响选 bin：
+本轮 \code{rho7/rho8} 的选中 bin 全部位于内部（b3:4、b4:5、b5:1），没有边界 bin。
+所以“0.73\,Hz 边界”对\textbf{选门}不再构成问题。
 
+不过它仍然说明带内存在低频成分。统计全窗选中 bin 的带内峰值频率：
 \begin{itemize}[leftmargin=1.5em]
-  \item \code{peak\_hf}：5/10 个文件的选中 bin 峰值仍在 0.73\,Hz；
-  \item \code{rho7}/\code{rho8}/\code{ratio7}/\code{ratio8}：同样 5/10 在 0.73\,Hz；
-  \item \code{raw7}/\code{raw8}：6/10 在 0.73\,Hz。
+  \item \code{rho7/rho8/ratio7/ratio8}：5/10 个文件仍在 0.73\,Hz；
+  \item \code{peak\_hf}：5/10；\code{raw7/raw8}：6/10；\code{power}：3/10。
 \end{itemize}
-原因是换指标只能改变“怎么给 bin 打分”，不能把已经落入 0.7--2\,Hz 的呼吸低频裙边
-从带内能量中移除。Welch 段长 2048（8.192\,s，$\Delta f=0.122$\,Hz）时，Hann 窗主瓣半宽约 0.244\,Hz；
-0.49\,Hz 的呼吸峰可以把主瓣拖到 0.73\,Hz 甚至 0.85\,Hz 附近。因此：
-\begin{itemize}[leftmargin=1.5em]
-  \item 对\textbf{选门}而言，带均值/底噪仍然比“带内峰值/底噪”合理，
-        因为它不再专门抓边界格和单点毛刺；
-  \item 对\textbf{生理判断}而言，要真正解决 0.73\,Hz 问题，还需要：
-        提高频带下界（例如 0.8--2.0\,Hz）、增加 Welch 段长/改用全长 PSD 以缩小主瓣、
-        或显式检测并扣除呼吸基频及其谐波；本轮尚未做这些。
-\end{itemize}
+原因是 0.7--2\,Hz 频带内仍混着呼吸/慢漂的低频裙边，带内\textbf{平均}照样会把它算进能量。
+对选门来说这不影响相对排序（各 bin 都带类似低频成分，选的是谁相对自己底噪更突出）；
+但若以后要由带内峰直接读心率，或要让波形形态更干净，仍需提高下界、加长分析窗
+或识别并扣除呼吸谐波。这部分留待后续处理。
 
 \section{结论、局限与下一步}
 
 \subsection{结论}
 
 \begin{enumerate}[leftmargin=2em]
-  \item 高频底噪在相邻 bin 间\textbf{并不相同}：同一文件跨 bin 极差中位数约 7--9\,dB，
-        相邻 bin 差中位数约 3.7\,dB。因此除以 $\widehat N$ 不是多余，不能省。
-  \item 用\textbf{带内平均}替代带内最大值，避免 0.73\,Hz 边界格和纯噪声最大值偏置；
-        再用\textbf{扣除高频中位数底噪}得到 $\rho_B$，指标定义清楚、可解释：
-        $A_B\approx S_B+\widehat N$，$\rho_B=[A_B-\widehat N]_+/\widehat N$。
-  \item 10 文件实验上：所有 PSD 规则明显优于最大功率（+3.3--3.7\,dB 主指标）；
-        绝对带均值只有 +1.5\,dB，而除底噪后到 +3.3--3.7\,dB，
-        证明底噪归一化贡献约 1.7--2.2\,dB；\code{raw} 规则 7/10 选中高底噪的 bin 5。
-  \item \code{rho7/rho8} 与旧 \code{peak\_hf} 在主指标上基本持平（21.07/20.65 vs 21.08\,dB），
-        \code{rho8} 的周期指标略好（0.342 vs 0.328）；
-        但 \code{rho8} 的半段一致率只有 30\%，稳定性弱于 \code{peak\_hf} 的 60\%。
-        所以它是\textbf{更好的指标定义}，但不是本轮已证明的“唯一最优选门规则”。
-  \item 0.73\,Hz 的生理来源问题没有被指标本身解决；选中 bin 仍有 5/10 峰在 0.73\,Hz。
-        选门指标与“心率峰判定”应分开处理。
+  \item \textbf{白噪底要取真正的平台区。} 线性坐标核对表明 5--30\,Hz 仍是一条下降斜坡
+        （5\,Hz 是旧底噪的 10.7 倍、30\,Hz 只有 0.32 倍），40--100\,Hz 才接近白噪平台
+        （约 0.24 倍旧底噪）。所谓白噪声底应是一条与频率无关的水平线，因此改用
+        $\mathrm{HF}=[30,100]$\,Hz；旧底噪被高估约 4 倍（6.2\,dB），
+        更正后各规则 SNR 整体抬高约 6\,dB，排序与结论基本不变。
+  \item \textbf{相邻 bin 底噪并不相同。} 30--100\,Hz 下同一文件跨 bin 极差中位数仍有 8.27\,dB，
+        相邻 bin 差中位数 2.74\,dB；除以 $\widehat N$ 不是多余，不能省。
+  \item \textbf{带内平均 + 扣底噪指标清楚可解释。} $A_B\approx S_B+\widehat N$，
+        $\rho_B=[A_B-\widehat N]_+/\widehat N$；10 文件实验上所有 PSD 规则
+        （25.0--27.6\,dB）明显优于最大功率（21.92\,dB，+3.0--5.7\,dB）；
+        绝对带均值只有 +3.1\,dB，除底噪后达 +5.4--5.5\,dB，
+        底噪归一化贡献约 2.3\,dB；\code{raw} 规则 7/10 选中高底噪的 bin 5。
+  \item \textbf{\code{rho} 与旧峰值法主指标基本持平。}
+        \code{rho7/rho8} 27.44/27.31\,dB，对 \code{peak\_hf} 的 27.62\,dB 差 0.18/0.31\,dB；
+        周期指标略好（0.334/0.330 对 0.325）；半段一致率 60\%/50\% 对 70\%。
+        所以它是\textbf{定义更合理的指标}（不取最大值、不受边界格与最大值偏置影响），
+        但还不能说全面优于峰值法；后续可与周期性、多通道一致性组合以提升稳定性。
+        初版（5--30\,Hz）与新版选 bin 7/10 相同，变化全部仍在内部 bin 3--5。
+  \item \textbf{0.73\,Hz 问题对选门已不影响，但提示带内有低频干扰。}
+        选中 bin 的带内峰值仍有约半数在 0.73\,Hz；这不影响“谁相对更强”的比较，
+        但读心率、提波形前需要另行处理呼吸/慢漂/谐波或改更长的分析窗。
 \end{enumerate}
 
 \subsection{局限}
@@ -399,9 +484,12 @@ bin & 距离 & floor & mean8 & SNR8 & SNR7 & peak & power & 周期 \\
 \begin{enumerate}[leftmargin=2em]
   \item 样本量只有 10 个随机文件（seed=2），无同步 PPG/压电参考，主指标本身仍是 PSD 指标，
         不是真实脉搏波形保真度；
-  \item 以 5--30\,Hz 中位数作为底噪，隐含“噪声在该范围近似平坦且与心率带底噪同水平”的假设；
-        呼吸/慢漂的 1/$f$ 裙边进入 0.7--2\,Hz 时，底噪会被低估，SNR 偏高；
-  \item Welch 段长固定 2048，频率分辨率 0.122\,Hz、Hann 主瓣较宽，低频呼吸峰会漏到 0.7--0.9\,Hz；
+  \item 30--100\,Hz 的白噪平台判断基于这 10 个文件选中 bin 的中位谱，平台区本身散度不小
+        （部分文件 25--75\% 分位达中位数的 2--5 倍），中位数仍带有限样本误差；
+        且“心率带内的白噪水平与 30--100\,Hz 平台相同”仍是假设；
+  \item 0.7--2\,Hz 带内的\textbf{有色}噪声/呼吸低频裙边没有被扣除——$\rho_B$ 只减去白噪平台，
+        所以 SNR 是相对白噪底的突出度，不是总干扰下的 SNR；这部分要靠后续去直流/动态圆心与滤波处理；
+  \item Welch 段长固定 2048，频率分辨率 0.122\,Hz、Hann 主瓣较宽，低频呼吸峰仍能漏到 0.7--0.9\,Hz；
   \item 只用中位数聚合 12 通道，未使用 RX/TX 一致性，也未使用相邻 bin 相干性；
   \item 候选窗 25\,cm 是根据此前数据推断的；实际摆位与受试者差异尚未确认。
 \end{enumerate}
@@ -409,14 +497,16 @@ bin & 距离 & floor & mean8 & SNR8 & SNR7 & peak & power & 周期 \\
 \subsection{下一步}
 
 \begin{enumerate}[leftmargin=2em]
-  \item 在更多文件（30--50 个）上复核 \code{rho}、\code{ratio}、\code{peak} 三种规则，
-        并检查半段一致性差的文件是哪些（是否有一段体动/呼吸突变）；
-  \item 先处理呼吸低频污染：比较更长时间窗（例如全长 6250 点 FFT/3125 点 Welch）、
-        下界 0.8\,Hz、或在估计心率峰前检测呼吸基频 $f_r$ 并对 $k f_r$ 附近做谐波惩罚；
-  \item 将 $\rho_B$ 与周期性、跨 RX 一致性/相邻 bin 相干性做轻量组合
-        （例如两项 rank 或 z-score 和），重点看能否提升稳定性而不是只看平均 SNR；
-  \item 找同步接触式脉搏参考后，再以波形相关、心率误差和波形形态判定哪个指标真正更好；
-        不要只依赖 SNR/自相关这类派生指标。
+  \item \textbf{选门规则暂定}：在中心约 25\,cm 的候选窗（bin 1--6）内，取
+        “带内平均 PSD 减白噪平台再除以白噪平台”（$\rho_B$，0.7--2\,Hz 或 0.8--2\,Hz）
+        最大的 bin；本轮两者选 bin 相同，默认保留 \code{rho7}，底噪参考带用 30--100\,Hz。
+        选门这一块本阶段视为成型，不再作为主要改动方向；
+  \item \textbf{进入去直流偏置（动态圆心/直流校正）阶段}：目前星座图里点云呈短线/小团/多带，
+        整段固定圆心拟合易被慢漂污染；下一步比较慢变中心跟踪的方法（滑窗圆/椭圆拟合、
+        低通或滑窗均值跟踪、可观测度/不确定度感知、跨 12 通道耦合等），
+        以星座图是否变干净、脉搏带 SNR/波形与后续血压指标是否改善来评价；
+  \item 后续再补同步接触式脉搏参考、扩到 30--50 个文件，判断选门、去直流、椭圆校正逐步带来的增益；
+        若需要由雷达直接估计心率，再单独立项处理 0.73\,Hz 与呼吸谐波问题。
 \end{enumerate}
 
 \section{文件与复现}
@@ -431,10 +521,13 @@ bin & 距离 & floor & mean8 & SNR8 & SNR7 & peak & power & 周期 \\
 \toprule
 文件 / 目录 & 作用 \\
 \midrule
-\file{rebuild/floor\_subtract\_study.py} & 去底噪带内 SNR 的定义、8 种选门规则、hold-out 评估、白噪声偏置模拟与作图 \\
-\file{rebuild/outputs/floor\_subtract\_study/} & 本次结果：\code{summary.json}、\code{bin\_metrics.csv}、\code{method\_evals.csv}、两张图（输出目录被 gitignore） \\
-\file{日志/assets/log05\_rule\_comparison.png} & 规则对比图（主指标、周期、稳定性） \\
-\file{日志/assets/log05\_bin\_floor\_snr.png} & 各 bin 底噪分布与去底噪 SNR 图 \\
+\file{rebuild/floor\_subtract\_study.py} & 去底噪带内 SNR 定义、8 种选门规则、hold-out、白噪偏置模拟与作图；默认 HF=30--100\,Hz，可用 \code{--hf-lo/--hf-hi} 改带 \\
+\file{rebuild/outputs/floor\_subtract\_study\_hf30\_100/} & 本次正式结果（HF=30--100\,Hz）：\code{summary.json}、\code{bin\_metrics.csv}、\code{method\_evals.csv}、两张图 \\
+\file{rebuild/outputs/floor\_subtract\_study/} & 初版结果（HF=5--30\,Hz），保留作对照 \\
+\file{rebuild/psd\_shape\_plot.py} & 画 10 个文件选中 bin 的低频 PSD（dB 坐标）总览与逐文件图 \\
+\file{rebuild/psd\_linear\_plot.py} & 线性坐标核对 5--30\,Hz 是否平坦，生成图~\ref{fig:log05-linear} \\
+\file{rebuild/outputs/psd\_shape/} & PSD 核对输出：\code{psd\_linear\_check.png}、\code{psd\_lowfreq\_overview.png}、\code{psd\_lowfreq\_10files.png}、\code{chosen\_bin\_psd.npz/csv} \\
+\file{日志/assets/log05\_*.png} & 本日志 3 张图：规则对比、bin 底噪与 SNR、线性坐标核对 \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -443,6 +536,13 @@ bin & 距离 & floor & mean8 & SNR8 & SNR7 & peak & power & 周期 \\
 \begin{verbatim}
 .venv/Scripts/python.exe rebuild/floor_subtract_study.py \
     --center-cm 25 --half-width 3 --n 10 --seed 2 \
-    --out-dir rebuild/outputs/floor_subtract_study
+    --hf-lo 30 --hf-hi 100 \
+    --out-dir rebuild/outputs/floor_subtract_study_hf30_100
+
+.venv/Scripts/python.exe rebuild/psd_shape_plot.py
+.venv/Scripts/python.exe rebuild/psd_linear_plot.py
 \end{verbatim}
-本日志中的数值与图均取自该命令的这次运行（10 文件、20 次双向评估、耗时约 112\,s）。
+本日志中的数值与图取自该命令的这次运行（10 文件、20 次双向评估，
+HF=30--100\,Hz 版本耗时约 45\,s）。初版 HF=5--30\,Hz 用同一脚本复现：
+把 \code{--hf-lo} 设为 5、\code{--hf-hi} 设为 30，\code{--out-dir} 指向
+\file{rebuild/outputs/floor\_subtract\_study}（耗时约 112\,s）。
