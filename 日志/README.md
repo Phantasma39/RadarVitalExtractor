@@ -13,7 +13,9 @@
 ├── chapters/
 │   ├── log01-2026-12-20.tex  # 第 1 篇日志
 │   ├── log02-2026-12-20.tex  # 第 2 篇日志（rebuild Demo 与 chirp 实验）
-│   └── log03-2026-12-21.tex  # 第 3 篇日志（候选窗内 range-bin 选择实验）
+│   ├── log03-2026-12-21.tex  # 第 3 篇日志（候选窗内 range-bin 选择实验）
+│   ├── log04-2026-12-22.tex  # 第 4 篇日志（IQ 星座图诊断、25 cm 复核、方法查新与动态圆心跟踪综述）
+│   └── log05-2026-12-23.tex  # 第 5 篇日志（带内去底噪 SNR 的数学定义与 10 文件选门对比）
 ├── ElegantBook-4.7/          # 原始模板副本（仅参考，可按需删除）
 └── main.pdf                  # 编译产物
 ```
@@ -21,12 +23,12 @@
 ## 新增一篇日志
 
 0. **只在用户明确要求写日志时新增一篇**；一篇日志对应一次完整实验过程，不自动追加。
-1. 在 `chapters/` 下新建文件，命名建议 `log03-YYYY-MM-DD.tex`（ASCII 文件名，避免 XeLaTeX 路径问题）。
+1. 在 `chapters/` 下新建文件，命名建议 `log06-YYYY-MM-DD.tex`（ASCII 文件名，避免 XeLaTeX 路径问题）。
 2. 复制 `chapters/log01-2026-12-20.tex` 的骨架，或直接用下面的模板。
 3. 在 `main.tex` 的 `\end{document}` 之前加一行：
 
 ```latex
-\input{chapters/log02-2026-12-27}
+\input{chapters/log06-YYYY-MM-DD}
 ```
 
 4. 编译：
