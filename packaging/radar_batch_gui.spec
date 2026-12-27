@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-PyInstaller 打包配置（由 scripts/build_exe.py 调用）。
+PyInstaller 打包配置（由 packaging/build_exe.py 调用）。
 
 为什么需要这个文件而不是纯命令行参数
 ------------------------------------
@@ -100,7 +100,7 @@ if os.path.isdir(models_dir):
 # 神经网络模板模型（流程 2）：仓库跟踪版在 models/，缺失时退回本地训练输出目录
 _nn_model = os.path.join(ROOT, "models", "mlp_model.joblib")
 if not os.path.isfile(_nn_model):
-    _nn_model = os.path.join(ROOT, "rebuild", "outputs", "template_nn_300", "mlp_model.joblib")
+    _nn_model = os.path.join(ROOT, "outputs", "template_nn_300", "mlp_model.joblib")
 if os.path.isfile(_nn_model):
     datas.append((_nn_model, "nn_model"))
 else:
@@ -237,8 +237,8 @@ excludes = [
 block_cipher = None
 
 a = Analysis(
-    [os.path.join(ROOT, "rebuild", "two_pipeline_gui.py")],
-    pathex=[os.path.join(ROOT, "rebuild")],
+    [os.path.join(ROOT, "two_pipeline_gui.py")],
+    pathex=[ROOT],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -252,7 +252,7 @@ a = Analysis(
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 ONEFILE = os.environ.get("RADAR_ONEFILE", "0") == "1"
-# 需要看运行时报错时，用 `python scripts/build_exe.py --console` 打开控制台
+# 需要看运行时报错时，用 `python packaging/build_exe.py --console` 打开控制台
 CONSOLE = os.environ.get("RADAR_CONSOLE", "0") == "1"
 
 if ONEFILE:

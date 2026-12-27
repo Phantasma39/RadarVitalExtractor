@@ -85,9 +85,6 @@ _selftest_result.txt
 .matplotlib/
 
 # ===== 本地工具（不上传）=====
-# 按概率批量删除结果文件的破坏性脚本，只在自己机器上使用
-scripts/Delete.py
-
 # ===== 说明文档的 LaTeX 工程（本地保留，不入库）=====
 # 里面有编译产物 PDF（数 MB）和封面图，体积大且属于本地资料
 docs/latex/
@@ -105,8 +102,8 @@ pip-wheel-metadata/
 !日志/main.pdf
 !docs/论文.pdf
 
-# ===== rebuild Demo 运行输出（可重新生成） =====
-rebuild/outputs/
+# ===== 运行输出（实验 / 测试，可重新生成） =====
+/outputs/
 
 # ===== LaTeX 编译中间产物 =====
 *.aux

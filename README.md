@@ -2,56 +2,50 @@
 
 基于 TI-IWR1843 毫米波雷达的**生命体征（脉搏波）信号处理项目**。
 
-> **主代码在 `rebuild/`**：双流程批处理工具 `RadarBatchTool`（GUI + CLI 共用一套代码）。
-> 依赖关系与每个文件的作用见 [`docs/文件路径说明.md`](docs/文件路径说明.md)；
-> 代码内部的流程与依赖见 [`rebuild/README.md`](rebuild/README.md) 顶部。
-> 旧版 12 通道单文件工具（`src/radar_project/` 的旧算法 + 旧 GUI）已归档，
-> 其使用说明移到 [`docs/旧版单文件工具说明.md`](docs/旧版单文件工具说明.md)。
+> **当前项目结构（v0.5.0）**：原 `rebuild/` 阶段的主代码已提升到**仓库根目录**，不再保留 `rebuild/` 目录；
+> 旧版 12 通道单文件实现（原 `src/radar_project/`）与旧入口脚本已删除。
+> - 每个文件的作用与依赖：[`docs/文件路径说明.md`](docs/文件路径说明.md)
+> - 历史实验与脚本索引：[`experiments/README.md`](experiments/README.md)
+> - 方法探索过程与数据结论：[`docs/研究记录.md`](docs/研究记录.md)
 
-**当前版本：v0.4.0** · [更新记录](#更新记录)
+**当前版本：v0.5.0** · [更新记录](#更新记录)
 
 ---
 
-## 主工具：双流程批处理（rebuild/）
+## 主工具：双流程批处理
 
 | 作用 | 文件 |
 |---|---|
-| GUI / CLI、多文件夹扫描、并行调度、进度与取消、汇总 CSV、CSV 批量滤波 | `rebuild/two_pipeline_gui.py` |
-| 单文件处理核心：选门位移提取、流程 1、流程 2、Judge、写 CSV/SVG、自检 | `rebuild/pipeline_core.py` |
-| 通道质量评分（随机森林，含模型路径定位） | `rebuild/judge.py` |
+| GUI / CLI、多文件夹扫描、并行调度、进度与取消、汇总 CSV、CSV 批量滤波 | `two_pipeline_gui.py` |
+| 单文件处理核心：选门位移提取、流程 1、流程 2、Judge、写 CSV/SVG、自检 | `pipeline_core.py` |
+| 通道质量评分（随机森林，含模型路径定位） | `judge.py` |
 | 神经网络模板权重（288 文件重训版 MLP） | `models/mlp_model.joblib` |
 | 评分模型与阈值 | `models/rf_model.pkl`、`models/threshold.pkl` |
-| 打包配置 / 打包脚本 | `packaging/radar_batch_gui.spec`、`scripts/build_batch_exe.py` |
-| 已打包好的 exe 与说明 | `dist/RadarBatchTool/RadarBatchTool.exe`、`dist/RadarBatchTool/使用说明.txt` |
+| 打包配置 / 打包脚本（当前未重新打包） | `packaging/radar_batch_gui.spec`、`packaging/build_exe.py` |
+| 上一版已打包 exe（未按新目录重编） | `dist/RadarBatchTool/RadarBatchTool.exe`、`dist/RadarBatchTool/使用说明.txt` |
 
 ### 快速开始
 
 ```bash
-# 直接用 exe（推荐给使用者；必须与 _internal/、使用说明.txt 放在同一目录）
-dist\RadarBatchTool\RadarBatchTool.exe
-
 # 源码启动 GUI（在仓库根目录）
-.venv\Scripts\python.exe rebuild\two_pipeline_gui.py
+.venv\Scripts\python.exe two_pipeline_gui.py
 
 # 命令行批处理：<输入文件夹...> <输出文件夹>，最后一个目录是输出目录
-.venv\Scripts\python.exe rebuild\two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --workers 2
+.venv\Scripts\python.exe two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --workers 2
+
+# 仅跑流程 1 或仅跑流程 2
+.venv\Scripts\python.exe two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --no-nn
+.venv\Scripts\python.exe two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --no-template
 
 # CSV 批量带通滤波（递归扫描，镜像输出到各目录的 filtered_csv/）
-.venv\Scripts\python.exe rebuild\two_pipeline_gui.py --filter-csv D:\out --lo 0.4 --hi 20
+.venv\Scripts\python.exe two_pipeline_gui.py --filter-csv D:\out --lo 0.4 --hi 20
 
 # 自检（合成 1 Hz 波形，检查模型/评分/CSV 读写/SVG）
-.venv\Scripts\python.exe rebuild\pipeline_core.py --selftest
+.venv\Scripts\python.exe pipeline_core.py --selftest
 ```
 
-兼容旧入口（现均转调新管线，不再执行旧算法）：
-
-```bash
-python scripts/gui.py                                   # 启动新双流程 GUI
-python scripts/run.py <bin文件> [输出目录] [低Hz] [高Hz]   # 单文件，输出新结构
-python scripts/Batch_process.py <数据文件夹> [输出目录] [--workers N] [--no-template] [--no-nn]
-python scripts/main.py <bin文件> [输出目录]               # 转调 scripts/run.py
-python scripts/build_exe.py [--onefile] [--clean] [--console]   # 转调 scripts/build_batch_exe.py
-```
+> `dist\RadarBatchTool\RadarBatchTool.exe` 仍可单独运行，但它是 v0.4.0 目录结构下打包的旧产物；
+> 本次重构后按要求**未重新打包**。需要新 exe 时在仓库根目录运行 `python packaging/build_exe.py`。
 
 ### 方法流程
 
@@ -63,9 +57,9 @@ python scripts/build_exe.py [--onefile] [--clean] [--console]   # 转调 scripts
 4. 双初值几何圆拟合（Kasa/Pratt 初值 + LM）求静态圆心并去直流 → `angle → unwrap → ×λ/4π` 得 µm 级位移；
 5. 计算 `snr8_db`、`periodicity`、`peak_hz` 并写入汇总。
 
-**流程 1「未拟合」**（不拟合波形模板，对应旧流程 B）
+**流程 1「未拟合」**
 
-- 位移做 0.4–20 Hz 零相位带通 → `rebuild/judge.py` 随机森林打分 → 写出
+- 位移做 0.4–20 Hz 零相位带通 → `judge.py` 随机森林打分 → 写出
   `未拟合/{stem}_prob_{xx}.csv` 与同名 `.svg`（黑色单线）。
 
 **流程 2「神经网络拟合」**
@@ -97,22 +91,22 @@ python scripts/build_exe.py [--onefile] [--clean] [--console]   # 转调 scripts
 ### 安装依赖
 
 ```bash
-pip install -r requirements.txt          # numpy scipy matplotlib scikit-learn joblib 等
-pip install -e .                         # 可选：给旧包 radar_project 用；新工具直接跑不需要
+pip install -r requirements.txt    # numpy scipy matplotlib scikit-learn joblib
 ```
 
-- 新工具运行时自动把 `rebuild/` 加入 `sys.path`，**不需要 `pip install -e .`**，也不依赖旧 `src/radar_project` 包（评分实现已在 `rebuild/judge.py`）。
-- GUI 需要 Python 自带的 tkinter；模型文件已在 `models/` 中随仓库跟踪。
+- 主流程按根目录扁平模块组织，运行时自动把仓库根目录加入 `sys.path`，**不需要 `pip install -e .`**；
+- GUI 需要 Python 自带的 tkinter；模型文件随仓库跟踪在 `models/`。
 
-### 打包 exe
+### 打包 exe（本次未执行）
 
 ```bash
-python scripts/build_batch_exe.py                 # 目录版 -> dist/RadarBatchTool/RadarBatchTool.exe
-python scripts/build_batch_exe.py --onefile       # 单文件版 -> dist/RadarBatchTool.exe
-python scripts/build_batch_exe.py --clean --console
+python packaging/build_exe.py                 # 目录版 -> dist/RadarBatchTool/RadarBatchTool.exe
+python packaging/build_exe.py --onefile       # 单文件版 -> dist/RadarBatchTool.exe
+python packaging/build_exe.py --clean --console
 ```
 
-产物依赖同目录的 `_internal/`（含 `nn_model/mlp_model.joblib`、`models/rf_model.pkl` 等），分发时整个 `dist/RadarBatchTool/` 一起拷走。
+产物依赖同目录的 `_internal/`（含 `nn_model/mlp_model.joblib`、`models/rf_model.pkl` 等），分发时整个
+`dist/RadarBatchTool/` 一起拷走。spec 与构建脚本的路径已按新目录更新，等需要时再打包即可。
 
 ---
 
@@ -120,33 +114,31 @@ python scripts/build_batch_exe.py --clean --console
 
 ```
 RADAR/
-├── rebuild/                     # ★ 主代码（最新双流程实现，以这里为准）
-│   ├── two_pipeline_gui.py      # ★ GUI/CLI 入口
-│   ├── pipeline_core.py         # ★ 核心：位移提取、流程 1/2、汇总输出、自检
-│   ├── judge.py                 # ★ 通道质量评分 + 模型路径（从旧包迁入）
-│   ├── config.py / io_bin.py / core.py / bin_selection_study.py / floor_subtract_study.py
-│   ├── circle_fit_study.py / circle_template_fit.py
-│   ├── mimo_dbf_study.py / dynamic_center_demod_study.py / prior_nn_template_study.py
-│   ├── template_nn_100.py（及训练/评估脚本 template_nn_100_prep.py 等）
-│   ├── 其余 *_study.py / *_plot.py  # 历史实验脚本，不参与主工具运行
-│   ├── outputs/                 # 实验与测试输出（不入库）
-│   └── README.md                # 方法、依赖与用法说明
-├── models/                      # 模型（主工具与旧包共用）
-│   ├── mlp_model.joblib         # 流程 2 神经网络模板（288 文件重训版）
-│   ├── rf_model.pkl             # Judge 随机森林
-│   └── threshold.pkl            # Judge 阈值
+├── two_pipeline_gui.py          # ★ GUI / CLI 入口
+├── pipeline_core.py             # ★ 核心：位移提取、流程 1/2、汇总输出、自检
+├── judge.py                     # ★ 通道质量评分 + 模型路径解析
+├── config.py                    # 雷达/采集参数、DATA_DIR
+├── io_bin.py                    # .bin 读取、IIQQ 解码、开头零填充检测
+├── core.py                      # 基础处理：range FFT、chirp 合成、相位→位移、指标
+├── bin_selection_study.py       # 候选窗选门 + SNR8 指标
+├── floor_subtract_study.py      # 底噪估计/扣除
+├── iq_constellation.py          # IQ 星座图工具
+├── circle_fit_study.py          # 圆拟合五法 + 几何 LM
+├── circle_template_fit.py       # 模板先验圆拟合 / load_file_selected
+├── mimo_dbf_study.py            # MIMO 相干合并（PCA）/ 带通
+├── dynamic_center_demod_study.py# 静态圆去直流 + 相位解缠 + 指标
+├── prior_nn_template_study.py   # 神经网络模板先验探索
+├── template_nn_100.py           # 3 高斯模板拟合 + MLP 训练/评估（主流程取窗口常量）
+├── experiments/                 # 历史实验与模型训练辅助脚本（见 experiments/README.md）
+├── models/                      # mlp_model.joblib / rf_model.pkl / threshold.pkl
 ├── packaging/
-│   └── radar_batch_gui.spec     # ★ 主工具 PyInstaller 配置（radar_gui.spec 为旧版归档）
-├── scripts/
-│   ├── build_batch_exe.py       # ★ 打包主工具
-│   ├── gui.py / run.py / main.py / Batch_process.py / build_exe.py  # 兼容入口，转调 rebuild 新管线
-│   └── （其余为旧版辅助脚本：IQ/rename/TEST/Delete/run_pipeline_grid/_bootstrap）
-├── src/radar_project/           # 旧版 12 通道单文件实现（归档保留；Judge.py 为兼容转发）
-├── docs/                        # 文档（文件路径说明、旧版说明、论文与综述）
+│   ├── radar_batch_gui.spec     # PyInstaller 配置
+│   └── build_exe.py             # 打包脚本（当前未运行）
+├── docs/                        # 文件路径说明、研究记录、综述、论文 PDF
+├── outputs/                     # 运行输出（不入库，原 rebuild/outputs/）
 ├── 日志/                        # ElegantBook 实验日志（LaTeX）
-├── RADAR_Obsidian/              # Obsidian 笔记库（本地）
-├── dist/                        # 打包产物（不入库）：RadarBatchTool/ 为最新
-├── data/、output_*/、SVG_2/     # 旧测试数据与旧输出（不入库）
+├── RADAR_Obsidian/              # Obsidian 笔记库
+├── dist/                        # 旧打包产物（不入库）
 ├── requirements.txt / pyproject.toml
 └── README.md
 ```
@@ -200,33 +192,28 @@ DCA1000 采集的 int16 数据，**每个采样点占 8 个 int16**：
 - ✅ 流程 2：神经网络逐搏模板拟合、按实际峰位整段合成、逐搏 CSV/SVG 导出
 - ✅ 双流程批处理 GUI/CLI、多进程并行、取消、汇总 summary.csv
 - ✅ CSV 批量带通滤波（递归扫描 + 目录镜像）
-- ✅ Windows exe 打包（spec 处理 scipy/sklearn 扩展与 conda 运行库）
-- 📦 旧版 12 通道单文件工具（`src/radar_project/`）保留作归档参考
+- ✅ 训练/实验脚本与模型权重入库（`experiments/`、`models/`）
 
 ---
 
 ## 更新记录
 
+### v0.5.0（2026-12-28）
+
+- **取消 `rebuild/` 目录**：15 个主流程与依赖模块提升到仓库根目录，38 个历史实验/训练辅助脚本移入 `experiments/`（统一加根路径引导），运行输出统一到根目录 `outputs/`。
+- **删除旧逻辑**：移除 `src/radar_project/` 旧 12 通道实现、旧 `scripts/` 入口与旧打包配置 `radar_gui.spec`、旧版单文件工具说明文档。
+- 路径与配置同步：`_ROOT` / `find_nn_model` / `judge` 模型定位改为根目录 `models/` 与 `outputs/`；spec、`packaging/build_exe.py`、`pyproject.toml`、`requirements.txt`、`.gitignore` 全部按新布局更新。
+- 文档更新：重写 `README.md` 与 `docs/文件路径说明.md`，新增 `experiments/README.md`，原 `rebuild/README.md` 整理为 `docs/研究记录.md`。
+- **本次未重新打包 exe**；`dist/RadarBatchTool` 仍为上一版产物。
+
 ### v0.4.0（2026-12-27）
 
-- **以 `rebuild/` 为主代码重整**：最新双流程批处理工具链入库（`two_pipeline_gui.py`、`pipeline_core.py`、全部依赖与训练/实验脚本），模型 `models/mlp_model.joblib` 入库。
-- 评分模块 **`Judge` 迁入 `rebuild/judge.py`**，模型路径支持源码/打包两种方式；`src/radar_project/Judge.py` 改为兼容转发，主工具不再依赖旧 `src/` 包。
-- 旧入口脚本 **`scripts/gui.py`、`run.py`、`main.py`、`Batch_process.py`、`build_exe.py` 全部转调 rebuild 新管线/新打包**，避免新旧两套流程分叉。
-- 新增 [`docs/文件路径说明.md`](docs/文件路径说明.md)；旧版 12 通道工具说明移至 [`docs/旧版单文件工具说明.md`](docs/旧版单文件工具说明.md)。
-- 输出改为每个 `.bin` 一个文件夹（`未拟合/`、`神经网络拟合/` 及 per-file `summary.csv`）；重跑清理旧子目录；CSV 批量滤波改为递归镜像输出。
+- 最新双流程批处理工具链入库（`two_pipeline_gui.py`、`pipeline_core.py`、全部依赖与训练/实验脚本），模型 `models/mlp_model.joblib` 入库。
+- 评分模块 `Judge` 迁入主代码并自带模型路径；输出改为每个 `.bin` 一个文件夹；重跑清理旧子目录；CSV 批量滤波递归镜像输出。
 
-### v0.3.0
+### v0.3.0 及更早
 
-- 旧版单文件 GUI：多进程并行批处理 + 断点续处理；修复打包 exe 启动问题（conda DLL、Tcl 版本、`sys` 遮蔽）；新增启动日志开关。
-
-### v0.2.0
-
-- 修正 IIQQ 解码错位；`bandpass_filter` 支持任意维度；去掉硬编码输出路径；Judge 改用资源路径解析；修复 GBK 控制台 emoji 报错。
-- 新增旧版图形界面（12 通道竖排/缩放）、多进程批处理、PyInstaller 打包。
-
-### v0.1.0
-
-- 首个版本：数据读取与解码、RANSAC 直流消除、Range FFT、微位移计算、带通滤波、通道质量判断。
+旧版单文件 GUI/CLI（12 通道竖排显示、RANSAC 直流消除、Range FFT、带通滤波、通道质量判断、PyInstaller 打包）已从当前代码中移除，历史版本可在 git 提交记录中查看。
 
 ---
 
