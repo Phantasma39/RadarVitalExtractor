@@ -29,8 +29,9 @@ import numpy as np
 import joblib
 
 # ---------------- 导入路径（源码运行 / 打包 exe 均可） ----------------
+# 本文件位于 {仓库根}/src/；_HERE=src，_ROOT=仓库根（models/、outputs/ 在根目录）
 _HERE = Path(__file__).resolve().parent
-_ROOT = _HERE
+_ROOT = _HERE.parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
@@ -86,8 +87,8 @@ def find_nn_model() -> str:
         cands.append(Path(sys.executable).resolve().parent / "nn_model" / "mlp_model.joblib")
     cands += [
         _ROOT / "models" / "mlp_model.joblib",
-        _HERE / "outputs" / "template_nn_300" / "mlp_model.joblib",
-        _HERE / "outputs" / "template_nn_100" / "mlp_model.joblib",
+        _ROOT / "outputs" / "template_nn_300" / "mlp_model.joblib",
+        _ROOT / "outputs" / "template_nn_100" / "mlp_model.joblib",
     ]
     for c in cands:
         if c.is_file():

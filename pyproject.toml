@@ -1,6 +1,6 @@
 [project]
 name = "radar-vital-extractor"
-version = "0.5.0"
+version = "0.5.1"
 description = "基于 TI-IWR1843 毫米波雷达的脉搏波信号处理与双流程批处理工具"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,8 +16,9 @@ dependencies = [
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
-# 主流程按扁平模块组织（直接在仓库根目录运行，不需要安装）
+# 主流程模块位于 src/（按扁平模块组织；直接运行 python src/two_pipeline_gui.py 即可，不需要安装）
 [tool.setuptools]
+package-dir = {"" = "src"}
 py-modules = [
     "pipeline_core",
     "two_pipeline_gui",

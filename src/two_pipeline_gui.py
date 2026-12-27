@@ -11,10 +11,10 @@
         整段合成/{stem}_nn_prob_{xx}.csv/.svg   流程 2（神经网络模板拟合，整段合成）
   {输出目录}/summary.csv              全部文件汇总（路径列相对输出目录，如 {stem}/未拟合/...）
 
-GUI:  python two_pipeline_gui.py
-CLI:  python two_pipeline_gui.py --cli <输入文件夹...> <输出文件夹> [--workers 4] [--no-template] [--no-nn]
-CSV :  python two_pipeline_gui.py --filter-csv <CSV文件夹...> [--lo 0.4] [--hi 20]
-自检:  python two_pipeline_gui.py --selftest
+GUI:  python src/two_pipeline_gui.py
+CLI:  python src/two_pipeline_gui.py --cli <输入文件夹...> <输出文件夹> [--workers 4] [--no-template] [--no-nn]
+CSV :  python src/two_pipeline_gui.py --filter-csv <CSV文件夹...> [--lo 0.4] [--hi 20]
+自检:  python src/two_pipeline_gui.py --selftest
 """
 from __future__ import annotations
 
@@ -30,10 +30,11 @@ from collections import deque
 from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 from pathlib import Path
 
+# 本文件位于 {仓库根}/src/；_HERE=src（主模块目录），_ROOT=仓库根
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
-_ROOT = _HERE
+_ROOT = _HERE.parent
 
 import pipeline_core as pc
 

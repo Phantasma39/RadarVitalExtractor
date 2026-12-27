@@ -1,8 +1,8 @@
 # experiments —— 历史实验与模型训练脚本
 
-这里存放 `rebuild/` 阶段保留下来的研究脚本，**不参与** `two_pipeline_gui.py` / `pipeline_core.py`
+这里存放历史研究和模型训练辅助脚本，**不参与** `src/two_pipeline_gui.py` / `src/pipeline_core.py`
 的日常批处理运行。主流程依赖的模块（`config.py`、`io_bin.py`、`core.py`、`circle_template_fit.py`、
-`dynamic_center_demod_study.py`、`template_nn_100.py` 等）仍在仓库根目录。
+`dynamic_center_demod_study.py`、`template_nn_100.py` 等）都在仓库的 `src/` 目录。
 
 ## 运行方式
 
@@ -12,7 +12,7 @@
 .venv/Scripts/python.exe experiments/<脚本名>.py [参数]
 ```
 
-- 每个脚本顶部已自动把仓库根目录加入 `sys.path`，所以 `import config`、`import core` 等可直接用；
+- 每个脚本顶部已自动把仓库根目录与 `src/` 加入 `sys.path`，所以 `import config`、`import core` 等可直接用；
 - 默认输出目录统一改到仓库根目录的 `outputs/…`（不再有 `rebuild/outputs/`）；
 - 脚本默认从 `config.DATA_DIR`（`G:\data_summer\腕部`）抽 `.bin`，未挂载数据盘时依赖缓存的脚本可能报找不到文件。
 

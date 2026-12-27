@@ -1,4 +1,4 @@
-# 把双流程批处理工具（two_pipeline_gui.py）打包成 exe（Windows）。
+# 把双流程批处理工具（src/two_pipeline_gui.py）打包成 exe（Windows）。
 #
 # 用法（在仓库根目录）:
 #     python packaging/build_exe.py                 # 目录版（启动快，推荐）

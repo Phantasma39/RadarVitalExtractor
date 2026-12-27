@@ -11,8 +11,9 @@ from pathlib import Path
 import joblib
 import numpy as np
 
+# 本文件位于 {仓库根}/src/；_ROOT 为仓库根，models/ 在根目录下
 _HERE = Path(__file__).resolve().parent
-_ROOT = _HERE
+_ROOT = _HERE.parent
 
 _CACHE: dict[str, object] = {}
 

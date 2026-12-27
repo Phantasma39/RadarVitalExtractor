@@ -468,7 +468,7 @@ def main():
     ap.add_argument("--seed", type=int, default=None, help="随机种子；缺省随机")
     ap.add_argument("--frames", type=int, default=0, help="每个文件最多处理帧数；0=全部")
     ap.add_argument("--chirp-method", default="phase", choices=["select", "coherent", "phase"])
-    ap.add_argument("--out-dir", default=str(Path(__file__).parent / "outputs" / "bin_selection_study"))
+    ap.add_argument("--out-dir", default=str(Path(__file__).resolve().parents[1] / "outputs" / "bin_selection_study"))
     args = ap.parse_args()
 
     if args.center_bin is None:

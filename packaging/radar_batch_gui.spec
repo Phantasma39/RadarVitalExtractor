@@ -237,8 +237,8 @@ excludes = [
 block_cipher = None
 
 a = Analysis(
-    [os.path.join(ROOT, "two_pipeline_gui.py")],
-    pathex=[ROOT],
+    [os.path.join(ROOT, "src", "two_pipeline_gui.py")],
+    pathex=[os.path.join(ROOT, "src")],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

@@ -2,13 +2,14 @@
 
 基于 TI-IWR1843 毫米波雷达的**生命体征（脉搏波）信号处理项目**。
 
-> **当前项目结构（v0.5.0）**：原 `rebuild/` 阶段的主代码已提升到**仓库根目录**，不再保留 `rebuild/` 目录；
-> 旧版 12 通道单文件实现（原 `src/radar_project/`）与旧入口脚本已删除。
+> **当前项目结构（v0.5.1）**：主流程代码统一放在 `src/`（15 个模块，入口 `src/two_pipeline_gui.py`）；
+> 历史实验/训练脚本在 `experiments/`；模型在 `models/`；运行输出在 `outputs/`。
+> 原 `rebuild/` 阶段目录、旧版 12 通道实现（原 `src/radar_project/`）与旧入口脚本（原 `scripts/`）均已删除。
 > - 每个文件的作用与依赖：[`docs/文件路径说明.md`](docs/文件路径说明.md)
 > - 历史实验与脚本索引：[`experiments/README.md`](experiments/README.md)
 > - 方法探索过程与数据结论：[`docs/研究记录.md`](docs/研究记录.md)
 
-**当前版本：v0.5.0** · [更新记录](#更新记录)
+**当前版本：v0.5.1** · [更新记录](#更新记录)
 
 ---
 
@@ -16,9 +17,9 @@
 
 | 作用 | 文件 |
 |---|---|
-| GUI / CLI、多文件夹扫描、并行调度、进度与取消、汇总 CSV、CSV 批量滤波 | `two_pipeline_gui.py` |
-| 单文件处理核心：选门位移提取、流程 1、流程 2、Judge、写 CSV/SVG、自检 | `pipeline_core.py` |
-| 通道质量评分（随机森林，含模型路径定位） | `judge.py` |
+| GUI / CLI、多文件夹扫描、并行调度、进度与取消、汇总 CSV、CSV 批量滤波 | `src/two_pipeline_gui.py` |
+| 单文件处理核心：选门位移提取、流程 1、流程 2、Judge、写 CSV/SVG、自检 | `src/pipeline_core.py` |
+| 通道质量评分（随机森林，含模型路径定位） | `src/judge.py` |
 | 神经网络模板权重（288 文件重训版 MLP） | `models/mlp_model.joblib` |
 | 评分模型与阈值 | `models/rf_model.pkl`、`models/threshold.pkl` |
 | 打包配置 / 打包脚本（当前未重新打包） | `packaging/radar_batch_gui.spec`、`packaging/build_exe.py` |
@@ -28,20 +29,20 @@
 
 ```bash
 # 源码启动 GUI（在仓库根目录）
-.venv\Scripts\python.exe two_pipeline_gui.py
+.venv\Scripts\python.exe src\two_pipeline_gui.py
 
 # 命令行批处理：<输入文件夹...> <输出文件夹>，最后一个目录是输出目录
-.venv\Scripts\python.exe two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --workers 2
+.venv\Scripts\python.exe src\two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --workers 2
 
 # 仅跑流程 1 或仅跑流程 2
-.venv\Scripts\python.exe two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --no-nn
-.venv\Scripts\python.exe two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --no-template
+.venv\Scripts\python.exe src\two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --no-nn
+.venv\Scripts\python.exe src\two_pipeline_gui.py --cli G:\data_summer\腕部 D:\out --no-template
 
 # CSV 批量带通滤波（递归扫描，镜像输出到各目录的 filtered_csv/）
-.venv\Scripts\python.exe two_pipeline_gui.py --filter-csv D:\out --lo 0.4 --hi 20
+.venv\Scripts\python.exe src\two_pipeline_gui.py --filter-csv D:\out --lo 0.4 --hi 20
 
 # 自检（合成 1 Hz 波形，检查模型/评分/CSV 读写/SVG）
-.venv\Scripts\python.exe pipeline_core.py --selftest
+.venv\Scripts\python.exe src\pipeline_core.py --selftest
 ```
 
 > `dist\RadarBatchTool\RadarBatchTool.exe` 仍可单独运行，但它是 v0.4.0 目录结构下打包的旧产物；
@@ -94,8 +95,8 @@
 pip install -r requirements.txt    # numpy scipy matplotlib scikit-learn joblib
 ```
 
-- 主流程按根目录扁平模块组织，运行时自动把仓库根目录加入 `sys.path`，**不需要 `pip install -e .`**；
-- GUI 需要 Python 自带的 tkinter；模型文件随仓库跟踪在 `models/`。
+- 主流程按 `src/` 下扁平模块组织，运行时自动把 `src/` 加入 `sys.path`，**不需要 `pip install -e .`**；
+- GUI 需要 Python 自带的 tkinter；模型文件随仓库跟踪在根目录 `models/`。
 
 ### 打包 exe（本次未执行）
 
@@ -114,28 +115,29 @@ python packaging/build_exe.py --clean --console
 
 ```
 RADAR/
-├── two_pipeline_gui.py          # ★ GUI / CLI 入口
-├── pipeline_core.py             # ★ 核心：位移提取、流程 1/2、汇总输出、自检
-├── judge.py                     # ★ 通道质量评分 + 模型路径解析
-├── config.py                    # 雷达/采集参数、DATA_DIR
-├── io_bin.py                    # .bin 读取、IIQQ 解码、开头零填充检测
-├── core.py                      # 基础处理：range FFT、chirp 合成、相位→位移、指标
-├── bin_selection_study.py       # 候选窗选门 + SNR8 指标
-├── floor_subtract_study.py      # 底噪估计/扣除
-├── iq_constellation.py          # IQ 星座图工具
-├── circle_fit_study.py          # 圆拟合五法 + 几何 LM
-├── circle_template_fit.py       # 模板先验圆拟合 / load_file_selected
-├── mimo_dbf_study.py            # MIMO 相干合并（PCA）/ 带通
-├── dynamic_center_demod_study.py# 静态圆去直流 + 相位解缠 + 指标
-├── prior_nn_template_study.py   # 神经网络模板先验探索
-├── template_nn_100.py           # 3 高斯模板拟合 + MLP 训练/评估（主流程取窗口常量）
+├── src/                         # ★ 主流程代码（15 个扁平模块）
+│   ├── two_pipeline_gui.py      # ★ GUI / CLI 入口
+│   ├── pipeline_core.py         # ★ 核心：位移提取、流程 1/2、汇总输出、自检
+│   ├── judge.py                 # ★ 通道质量评分 + 模型路径解析
+│   ├── config.py                # 雷达/采集参数、DATA_DIR
+│   ├── io_bin.py                # .bin 读取、IIQQ 解码、开头零填充检测
+│   ├── core.py                  # 基础处理：range FFT、chirp 合成、相位→位移、指标
+│   ├── bin_selection_study.py   # 候选窗选门 + SNR8 指标
+│   ├── floor_subtract_study.py  # 底噪估计/扣除
+│   ├── iq_constellation.py      # IQ 星座图工具
+│   ├── circle_fit_study.py      # 圆拟合五法 + 几何 LM
+│   ├── circle_template_fit.py   # 模板先验圆拟合 / load_file_selected
+│   ├── mimo_dbf_study.py        # MIMO 相干合并（PCA）/ 带通
+│   ├── dynamic_center_demod_study.py  # 静态圆去直流 + 相位解缠 + 指标
+│   ├── prior_nn_template_study.py     # 神经网络模板先验探索
+│   └── template_nn_100.py       # 3 高斯模板拟合 + MLP 训练/评估（主流程取窗口常量）
 ├── experiments/                 # 历史实验与模型训练辅助脚本（见 experiments/README.md）
 ├── models/                      # mlp_model.joblib / rf_model.pkl / threshold.pkl
 ├── packaging/
 │   ├── radar_batch_gui.spec     # PyInstaller 配置
 │   └── build_exe.py             # 打包脚本（当前未运行）
 ├── docs/                        # 文件路径说明、研究记录、综述、论文 PDF
-├── outputs/                     # 运行输出（不入库，原 rebuild/outputs/）
+├── outputs/                     # 运行输出（不入库）
 ├── 日志/                        # ElegantBook 实验日志（LaTeX）
 ├── RADAR_Obsidian/              # Obsidian 笔记库
 ├── dist/                        # 旧打包产物（不入库）
@@ -197,6 +199,13 @@ DCA1000 采集的 int16 数据，**每个采样点占 8 个 int16**：
 ---
 
 ## 更新记录
+
+### v0.5.1（2026-12-28）
+
+- **主代码目录定为 `src/`**：15 个主流程与依赖模块由仓库根目录移入 `src/`（入口 `src/two_pipeline_gui.py`、核心 `src/pipeline_core.py`、`src/judge.py` 等），根目录不再散放 `.py` 文件。
+- 路径适配：`pipeline_core.py` / `judge.py` / `two_pipeline_gui.py` 的 `_ROOT` 改为 `src/` 的上级（仓库根），模型/输出仍定位到根目录 `models/`、`outputs/`；`bin_selection_study.py`、`iq_constellation.py` 默认输出目录同步改为根目录 `outputs/`。
+- `experiments/` 全部 38 个脚本的引导代码增加 `src/` 到 `sys.path`；打包 spec 入口改为 `src/two_pipeline_gui.py`、`pathex=src/`；`pyproject.toml` 增加 `package-dir = {"" = "src"}`。
+- 文档全部按 `src/` 更新；**仍未重新打包 exe**。
 
 ### v0.5.0（2026-12-28）
 

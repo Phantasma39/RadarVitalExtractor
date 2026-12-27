@@ -279,7 +279,7 @@ def main():
                     help="原始点云每多少帧取一帧（默认 25 帧 = 0.1 s）")
     ap.add_argument("--max-points", type=int, default=12000,
                     help="每个子图最多画多少点（均匀随机抽样展示）")
-    ap.add_argument("--out-dir", default=str(Path(__file__).parent / "outputs" / "iq_constellation"))
+    ap.add_argument("--out-dir", default=str(Path(__file__).resolve().parents[1] / "outputs" / "iq_constellation"))
     args = ap.parse_args()
 
     files = sorted(Path(p) for p in glob.glob(str(cfg.DATA_DIR / "*.bin")))
