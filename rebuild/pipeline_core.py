@@ -31,9 +31,8 @@ import joblib
 # ---------------- 导入路径（源码运行 / 打包 exe 均可） ----------------
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parent
-for _p in (str(_HERE), str(_ROOT / "src")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
 
 import matplotlib
 matplotlib.use("Agg")
@@ -45,7 +44,7 @@ import circle_template_fit as ctf
 import dynamic_center_demod_study as dcd
 import mimo_dbf_study as mds
 import template_nn_100 as t100
-from radar_project.Judge import judge_channel
+from judge import judge_channel
 
 FS = 250.0
 CENTER_CM = 25.0
@@ -106,7 +105,7 @@ def worker_init(model_path: str | None = None):
 
 
 def score_wave(sig: np.ndarray) -> tuple[float, bool]:
-    """用旧项目的 Judge.judge_channel（随机森林概率）给一条位移波形打分。"""
+    """用 rebuild/judge.py 的随机森林概率给一条位移波形打分。"""
     is_good, prob = judge_channel(np.asarray(sig, float), FS)
     return float(prob), bool(is_good)
 

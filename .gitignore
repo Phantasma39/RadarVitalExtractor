@@ -68,8 +68,9 @@ config/
 build/
 dist/
 *.egg-info/
-# PyInstaller 在根目录自动生成的 spec（我们用 packaging/radar_gui.spec）
+# PyInstaller 在根目录自动生成的 spec（我们用 packaging/radar_batch_gui.spec）
 /RadarVitalExtractor.spec
+/RadarBatchTool.spec
 
 # ===== 临时文件 =====
 *.tmp

@@ -1,28 +1,53 @@
-# rebuild —— 从零开始的 IWR1843 毫米波雷达基础 Demo
+# rebuild —— 主代码与实验记录（IWR1843 毫米波雷达）
 
-这是项目重启后的第一个干净目录：**只做最基本、透明的处理**，先把 `.bin` 读对、把数据里的坑看清，
+**`rebuild/` 是当前项目的主代码目录**：最新方法、交付工具与训练脚本都在这里；
+`src/radar_project/` 是旧版 12 通道单文件实现（归档），旧 `scripts/` 入口已转调本目录。
+
+本目录最初是项目重启后的干净实验场：只做最基本、透明的处理，先把 `.bin` 读对、把数据里的坑看清，
 并回答第一个方法问题：**每帧 24 个 chirp 是按 TX 分组后平均，还是只选一个？**
 
-所有脚本默认从 `G:\data_summer\腕部` 随机抽取文件（打印随机种子，可复现），避免只调某一个样本。
+实验脚本默认从 `G:\data_summer\腕部` 随机抽取文件（打印随机种子，可复现），避免只调某一个样本。
 
 ---
 
-## 最新主工具：双流程批处理（RadarBatchTool）
+## 主工具：双流程批处理（RadarBatchTool）—— 本目录 `rebuild/` 为主代码
 
-当前交付用的批处理工具，GUI 与 CLI 共用同一套代码：
+> **`rebuild/` 是当前项目的主代码目录**，新方法、训练脚本和交付工具都在这里。
+> `src/radar_project/` 与旧 `<root>/scripts/` 里的 12 通道单文件实现已归档；
+> 旧入口 `scripts/gui.py`、`run.py`、`main.py`、`Batch_process.py`、`build_exe.py`
+> 现在都只是转调本目录的新管线 / 新打包脚本。
+
+### 文件与依赖
 
 | 作用 | 文件 |
 |---|---|
 | GUI、CLI、多文件夹扫描、并行调度、进度/取消、汇总 CSV、CSV 批量滤波 | `rebuild/two_pipeline_gui.py` |
-| 单文件处理核心：选门位移提取、流程 1、流程 2（神经网络逐搏拟合 + 整段拼接）、Judge、写 CSV/SVG | `rebuild/pipeline_core.py` |
+| 单文件处理核心：选门位移提取、流程 1、流程 2（神经网络逐搏拟合 + 整段拼接）、写 CSV/SVG、自检 | `rebuild/pipeline_core.py` |
+| 通道质量评分（随机森林 + 模型路径，源码/exe 通用） | `rebuild/judge.py` |
 | 神经网络权重（288 文件重训版 MLP，201 点模板） | `models/mlp_model.joblib` |
-| 打包配置 / 打包脚本 | `packaging/radar_batch_gui.spec` / `scripts/build_batch_exe.py` |
+| 评分模型 / 阈值 | `models/rf_model.pkl`、`models/threshold.pkl` |
+| 打包配置 / 打包脚本 | `packaging/radar_batch_gui.spec`、`scripts/build_batch_exe.py` |
+| 打包产物 | `dist/RadarBatchTool/RadarBatchTool.exe`（与 `_internal/` 同目录） |
 
-`pipeline_core.py` 依赖（都在本目录）：`config.py`、`io_bin.py`、`core.py`、
-`bin_selection_study.py`、`floor_subtract_study.py`、`iq_constellation.py`、`circle_fit_study.py`、
-`circle_template_fit.py`、`mimo_dbf_study.py`、`dynamic_center_demod_study.py`、
-`prior_nn_template_study.py`、`template_nn_100.py`；另有 `src/radar_project/Judge.py` 与
-`models/rf_model.pkl`、`models/threshold.pkl`。
+`pipeline_core.py` 的所有依赖都在本目录（不再依赖 `src/radar_project`）：
+`config.py`、`io_bin.py`、`core.py`、`bin_selection_study.py`、`floor_subtract_study.py`、
+`iq_constellation.py`、`circle_fit_study.py`、`circle_template_fit.py`、`mimo_dbf_study.py`、
+`dynamic_center_demod_study.py`、`prior_nn_template_study.py`、`template_nn_100.py`、`judge.py`。
+第三方依赖：`numpy`、`scipy`、`matplotlib`、`joblib`、`scikit-learn`（反序列化模型），GUI 另需 `tkinter`。
+`src/radar_project/Judge.py` 现在是兼容转发（实现只在 `rebuild/judge.py`）。
+
+### 流程（代码实际执行顺序）
+
+1. **共用位移提取** `get_displacement()`：`load_file_selected()` 丢弃开头 0 填充、在 25 cm±3 bin 内按 SNR8 选门、
+   取 12 通道复数 → `cbandpass(0.7–2.5 Hz)` → `cov_eig` 最大特征向量 PCA/MIMO 合并 → `fit_circle_dual`
+   双初值几何圆去直流 → `disp_from_center` 相位解缠 → 位移（µm）+ 指标（`snr8_db`、`periodicity`、`peak_hz`）。
+2. **流程 1「未拟合」**：`bandpass(0.4–20 Hz)` → `judge_channel()` → `未拟合/{stem}_prob_{xx}.csv/.svg`。
+3. **流程 2「神经网络拟合」**：`bandpass` → `get_beats`（0.6–4 Hz 检主峰，201 点窗口）→ MLP 预测模板 →
+   模板归一化后按各搏窗口峰峰值缩放 → `_assemble_beats` 按实际峰位摆回整段（重叠升余弦交叉淡化，
+   空窗按 `tau` 指数衰减到基线 `c`）→ `judge_channel()` → `神经网络拟合/` 下整段合成、逐搏 CSV/SVG、`index.csv`。
+4. **汇总**：每文件 `summary.csv` 存相对本文件夹的路径；输出根目录 `summary.csv` 用 `globalize_row()` 加 `{stem}/` 前缀；重跑先清对应流程子目录。
+
+### 命令
 
 ```bash
 # GUI
@@ -31,8 +56,14 @@
 # CLI：<输入文件夹...> <输出文件夹>
 .venv/Scripts/python.exe rebuild/two_pipeline_gui.py --cli G:/data_summer/腕部 out --workers 3
 
+# CSV 批量带通滤波
+.venv/Scripts/python.exe rebuild/two_pipeline_gui.py --filter-csv out --lo 0.4 --hi 20
+
 # 自检
 .venv/Scripts/python.exe rebuild/pipeline_core.py --selftest
+
+# 打包（目录版；--onefile 单文件；--clean 清旧产物）
+.venv/Scripts/python.exe scripts/build_batch_exe.py
 ```
 
 输出结构：每个 `.bin` 一个文件夹 `{输出}/{stem}/`，内含该文件的 `summary.csv`、
@@ -40,8 +71,14 @@
 `逐搏_svg/`、`整段合成/`）；输出根目录另有全局 `summary.csv`（路径列带 `{stem}/` 前缀）。
 重跑会先清空对应流程子目录，避免旧概率文件名/旧逐搏残留。
 
-模型训练与评估脚本：`template_nn_100_prep.py` → `template_nn_100.py`（`--out-dir`）→
-`compare_nn_100_vs_300.py`、`template_nn_apply20.py`、`make_long_strip.py`。
+### 模型与重训
+
+- 流程 2 当前模型：`models/mlp_model.joblib`（288 文件重训版；`find_nn_model()` 源码运行优先读它，
+  其次 `rebuild/outputs/template_nn_300/`、`.../template_nn_100/`；exe 内读 `_internal/nn_model/`）。
+- 训练/评估脚本：`template_nn_100_prep.py` → `template_nn_100.py`（`--out-dir`）→
+  `compare_nn_100_vs_300.py`、`template_nn_apply20.py`、`make_long_strip.py`。
+  重训后把新的 `mlp_model.joblib` 复制到 `models/mlp_model.joblib` 再打包。
+- Judge 模型：`models/rf_model.pkl`、`models/threshold.pkl`（`judge.py` 自动按源码/exe 路径查找）。
 
 ---
 

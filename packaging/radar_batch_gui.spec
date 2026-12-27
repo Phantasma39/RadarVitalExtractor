@@ -77,8 +77,7 @@ hiddenimports += [
     "tkinter.filedialog",
     "tkinter.messagebox",
     "tkinter.ttk",
-    "radar_project.resources",
-    "radar_project.Judge",
+    "judge",
     "pipeline_core",
     "config",
     "io_bin",
@@ -93,7 +92,7 @@ hiddenimports += [
     "template_nn_100",
 ]
 
-# 模型文件打进包里（resources.py 会在 _MEIPASS 下找它们）
+# 模型文件打进包里：judge.py 与 pipeline_core.py 在 _MEIPASS/models/ 下查找
 models_dir = os.path.join(ROOT, "models")
 if os.path.isdir(models_dir):
     datas.append((models_dir, "models"))
@@ -239,7 +238,7 @@ block_cipher = None
 
 a = Analysis(
     [os.path.join(ROOT, "rebuild", "two_pipeline_gui.py")],
-    pathex=[os.path.join(ROOT, "src"), os.path.join(ROOT, "rebuild")],
+    pathex=[os.path.join(ROOT, "rebuild")],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
