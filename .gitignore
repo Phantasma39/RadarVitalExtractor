@@ -75,6 +75,10 @@ dist/
 *.tmp
 *.temp
 *.swp
+tmp*/
+*.miora
+_selftest_result.txt
+.obsidian/
 
 # ===== matplotlib cache =====
 .matplotlib/

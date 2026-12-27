@@ -7,6 +7,44 @@
 
 ---
 
+## 最新主工具：双流程批处理（RadarBatchTool）
+
+当前交付用的批处理工具，GUI 与 CLI 共用同一套代码：
+
+| 作用 | 文件 |
+|---|---|
+| GUI、CLI、多文件夹扫描、并行调度、进度/取消、汇总 CSV、CSV 批量滤波 | `rebuild/two_pipeline_gui.py` |
+| 单文件处理核心：选门位移提取、流程 1、流程 2（神经网络逐搏拟合 + 整段拼接）、Judge、写 CSV/SVG | `rebuild/pipeline_core.py` |
+| 神经网络权重（288 文件重训版 MLP，201 点模板） | `models/mlp_model.joblib` |
+| 打包配置 / 打包脚本 | `packaging/radar_batch_gui.spec` / `scripts/build_batch_exe.py` |
+
+`pipeline_core.py` 依赖（都在本目录）：`config.py`、`io_bin.py`、`core.py`、
+`bin_selection_study.py`、`floor_subtract_study.py`、`iq_constellation.py`、`circle_fit_study.py`、
+`circle_template_fit.py`、`mimo_dbf_study.py`、`dynamic_center_demod_study.py`、
+`prior_nn_template_study.py`、`template_nn_100.py`；另有 `src/radar_project/Judge.py` 与
+`models/rf_model.pkl`、`models/threshold.pkl`。
+
+```bash
+# GUI
+.venv/Scripts/python.exe rebuild/two_pipeline_gui.py
+
+# CLI：<输入文件夹...> <输出文件夹>
+.venv/Scripts/python.exe rebuild/two_pipeline_gui.py --cli G:/data_summer/腕部 out --workers 3
+
+# 自检
+.venv/Scripts/python.exe rebuild/pipeline_core.py --selftest
+```
+
+输出结构：每个 `.bin` 一个文件夹 `{输出}/{stem}/`，内含该文件的 `summary.csv`、
+`未拟合/`（流程 1：带通位移 CSV + 黑白 SVG）、`神经网络拟合/`（`index.csv`、`逐搏_csv/`、
+`逐搏_svg/`、`整段合成/`）；输出根目录另有全局 `summary.csv`（路径列带 `{stem}/` 前缀）。
+重跑会先清空对应流程子目录，避免旧概率文件名/旧逐搏残留。
+
+模型训练与评估脚本：`template_nn_100_prep.py` → `template_nn_100.py`（`--out-dir`）→
+`compare_nn_100_vs_300.py`、`template_nn_apply20.py`、`make_long_strip.py`。
+
+---
+
 ## 0. 一句话结论（chirp 怎么用）
 
 > **不要单选 1 个 chirp；按 TX 分成 3 组（`chirp % 3`），每组 8 个 chirp 全部用起来。**
