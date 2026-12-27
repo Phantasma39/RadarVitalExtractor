@@ -6,6 +6,7 @@
 > 入口 `rebuild/two_pipeline_gui.py`（核心 `rebuild/pipeline_core.py`），模型 `models/mlp_model.joblib`；
 > 用法、输出结构与依赖见 `rebuild/README.md` 顶部「最新主工具」。
 > 打包：`python scripts/build_batch_exe.py` → `dist/RadarBatchTool/RadarBatchTool.exe`。
+> 全部文件路径对照见 **[`docs/文件路径说明.md`](docs/文件路径说明.md)**（最新代码 / 依赖 / 模型 / 输出 / 旧版归档各在哪）。
 > 下文「快速开始」中的 `scripts/gui.py` / `scripts/build_exe.py` 为旧版单文件工具说明。
 
 **当前版本：v0.3.0** · [更新记录](#更新记录)
